@@ -48,4 +48,20 @@ let mathUtils = new function () {
         } while (d <= 4 && ++i < maxIteration);
         return [i, d <= 4];
     }
+
+    /**
+     * Allocation-free scalar version of fc(z, c).
+     * Returns maxIteration when bounded (|z|^2 <= 4), or escape iteration [0, maxIteration - 1].
+     */
+    this.fcFast = (zx, zy, cx, cy) => {
+        let i = 0, zx2 = zx * zx, zy2 = zy * zy;
+        do {
+            const nx = zx2 - zy2 + cx;
+            zy = 2 * zx * zy + cy;
+            zx = nx;
+            zx2 = zx * zx;
+            zy2 = zy * zy;
+        } while (zx2 + zy2 <= 4 && ++i < maxIteration);
+        return (zx2 + zy2 <= 4) ? maxIteration : i;
+    }
 }

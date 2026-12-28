@@ -929,30 +929,68 @@ let mainSketch = new p5((sketch) => {
   }
 
   /**
+   * Precomputes an RGBA lookup table for iteration counts [0..maxIter],
+   * matching sketch.color() in HSB(100) mode bit-for-bit.
+   */
+  function buildColorTable(maxIter) {
+    const lut = new Uint8ClampedArray((maxIter + 1) * 4);
+    const minBrightness = isColorModeActive ? 25 : 2;
+    const maxBrightness = 100 - minBrightness;
+
+    for (let m = 0; m < maxIter; m++) {
+      const col = sketch.color(
+        isColorModeActive ? (m / maxIter) * 17 : 0, // Hue: red (0) to yellow (17)
+        isColorModeActive ? 100 : 0, // Saturation
+        minBrightness + (m / maxIter) * maxBrightness // Brightness
+      );
+      const off = m * 4;
+      lut[off] = col.levels[0];
+      lut[off + 1] = col.levels[1];
+      lut[off + 2] = col.levels[2];
+      lut[off + 3] = 255;
+    }
+    // Index maxIter represents bounded points (black)
+    lut[maxIter * 4 + 3] = 255;
+    return lut;
+  }
+
+  /**
    * Draws the Mandelbrot set plot.
    */
   function drawMandelbrotSet() {
+    const maxIter = mathUtils.getMaxIteration();
+    const lut = buildColorTable(maxIter);
+    const w = mandelbrotImg.width;
+    const h = mandelbrotImg.height;
+    const half = plotSize / 2;
 
-    // Cycles through the pixels of the image
-    for (let x = 0; x < plotSize; x++) {
-      for (let y = 0; y < plotSize; y++) {
+    mandelbrotImg.loadPixels();
+    const px = mandelbrotImg.pixels;
+    let idx = 0;
 
-        // f(z) = z^2 + c with z=0 and c given by the current pixel position
-        const [m, isMandelbrot] = mathUtils.fc(
-          { x: 0, y: 0 },
-          toCartesian({ x: x, y: y }, { x: plotSize / 2, y: plotSize / 2 })
-        );
+    // Cycles through the pixels of the image (row-major for sequential pixel writes)
+    for (let y = 0; y < h; y++) {
+      const cy = (half - y) * unitsPerPixel;
+      const cy2 = cy * cy;
+      for (let x = 0; x < w; x++) {
+        const cx = (x - half) * unitsPerPixel;
 
-        const minBrightness = isColorModeActive ? 25 : 2;
-        const maxBrightness = 100 - minBrightness;
+        // Fast skip for main cardioid and period-2 bulb
+        const dx = cx - 0.25;
+        const q = dx * dx + cy2;
+        let m;
+        if (q * (q + dx) <= 0.25 * cy2 || (cx + 1) * (cx + 1) + cy2 <= 0.0625) {
+          m = maxIter;
+        } else {
+          m = mathUtils.fcFast(0, 0, cx, cy);
+        }
 
-        // The color of the pixel is given by the number of iteration
-        // If the point "is Mandelbrot", the color is set to black
-        mandelbrotImg.set(x, y, sketch.color(
-          isColorModeActive ? (m / mathUtils.getMaxIteration()) * 17 : 0, // Hue: red (0) to yellow (17)
-          isColorModeActive ? 100 : 0, // Saturation
-          isMandelbrot ? 0 : minBrightness + (m / mathUtils.getMaxIteration()) * maxBrightness) // Brightness
-        );
+        const off = m * 4;
+        px[idx] = lut[off];
+        px[idx + 1] = lut[off + 1];
+        px[idx + 2] = lut[off + 2];
+        px[idx + 3] = lut[off + 3];
+        idx += 4;
       }
     }
 
@@ -970,28 +1008,33 @@ let mainSketch = new p5((sketch) => {
    * @param {number}                 scaleFactor  Units per pixel (global UPP by default).
    */
   function drawJuliaSet(c, plotIndex, imgIndex, screenOrigin, scaleFactor = unitsPerPixel) {
+    const maxIter = mathUtils.getMaxIteration();
+    const lut = buildColorTable(maxIter);
+    const img = juliaImgs[imgIndex];
+    const w = img.width;
+    const h = img.height;
+    const ox = screenOrigin.x;
+    const oy = screenOrigin.y;
+    const cx = c.x;
+    const cy = c.y;
 
-    // Cycles through the pixels of the image
-    for (let x = 0; x < plotSize; x++) {
-      for (let y = 0; y < plotSize; y++) {
+    img.loadPixels();
+    const px = img.pixels;
+    let idx = 0;
 
-        // f(z) = z^2 + c with z given given by the current pixel position
-        // c is corresponds to the selected point
-        const [i, isJulia] = mathUtils.fc(
-          toCartesian({ x: x, y: y }, screenOrigin, scaleFactor),
-          c
-        );
+    // Cycles through the pixels of the image (row-major for sequential pixel writes)
+    for (let y = 0; y < h; y++) {
+      const zy = (oy - y) * scaleFactor;
+      for (let x = 0; x < w; x++) {
+        const zx = (x - ox) * scaleFactor;
+        const m = mathUtils.fcFast(zx, zy, cx, cy);
 
-        const minBrightness = isColorModeActive ? 25 : 2;
-        const maxBrightness = 100 - minBrightness;
-
-        // The color of the pixel is given by the number of iterations
-        // If the point is "is Julia", the color is set to black
-        juliaImgs[imgIndex].set(x, y, sketch.color(
-          isColorModeActive ? (i / mathUtils.getMaxIteration()) * 17 : 0, // Hue: red (0) to yellow (17)
-          isColorModeActive ? 100 : 0, // Saturation
-          isJulia ? 0 : minBrightness + (i / mathUtils.getMaxIteration()) * maxBrightness) // Brightness
-        );
+        const off = m * 4;
+        px[idx] = lut[off];
+        px[idx + 1] = lut[off + 1];
+        px[idx + 2] = lut[off + 2];
+        px[idx + 3] = lut[off + 3];
+        idx += 4;
 
         /**
          * NOTE:
@@ -1002,8 +1045,8 @@ let mainSketch = new p5((sketch) => {
     }
 
     // The image is displayed in the correct position
-    juliaImgs[imgIndex].updatePixels();
-    sketch.image(juliaImgs[imgIndex], bounds[plotIndex].west, bounds[plotIndex].north);
+    img.updatePixels();
+    sketch.image(img, bounds[plotIndex].west, bounds[plotIndex].north);
   }
 
 }, "canvas");
