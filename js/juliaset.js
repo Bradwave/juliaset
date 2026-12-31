@@ -109,6 +109,9 @@ let mainSketch = new p5((sketch) => {
   /** True if user has selected an area, false otherwise. */
   let isAreaSelected = false;
 
+  /** True if the user has moved enough to select something, false otherwise. */
+  let hasDragged = false;
+
   /*_______________________________________
     |   Path mode
     */
@@ -146,8 +149,7 @@ let mainSketch = new p5((sketch) => {
     // Sets the plots positions.
     updateGeometry();
 
-    // Sets background to black, prepares to draw red points.
-    sketch.background(0);
+    // Prepares to draw red points.
     setPointOptions();
 
     // Draws the Mandelbrot set.
@@ -244,6 +246,26 @@ let mainSketch = new p5((sketch) => {
         drawJuliaSet(selectedPoints[0], 1, 0, { x: plotSize / 2, y: plotSize / 2 });
       }
     }, waitTime);
+  }
+
+  /**
+   * Draws everything there is again, with new colors or more iterations.
+   */
+  function redraw() {
+    setPointOptions();
+    drawMandelbrotSet();
+
+    // If a point is selected, draws the Julia set
+    if (typeof selectedPoints[0] !== 'undefined') {
+      drawJuliaSet(selectedPoints[0], 1, 0, { x: plotSize / 2, y: plotSize / 2 });
+
+      // If an area is selected, draws the zoomed Julia set
+      if (isAreaSelected) {
+        drawZoomedPlot();
+      } else {
+        drawLastPoint();
+      }
+    }
   }
 
   /**
@@ -394,7 +416,7 @@ let mainSketch = new p5((sketch) => {
     // Toggle path mode
     document.getElementById("toggle-path").onclick = () => {
       isPathModeActive = !isPathModeActive;
-      document.getElementById("toggle-path").style.backgroundColor = isPathModeActive ? "#B01A00" : "#ffffff2f";
+      document.getElementById("toggle-path").setAttribute("aria-pressed", isPathModeActive);
 
       // Deselect an eventually selected area
       if (isAreaSelected) {
@@ -403,32 +425,25 @@ let mainSketch = new p5((sketch) => {
 
       // When path mode is deactivated, the Mandelbrot and Julia sets plots are reset
       if (!isPathModeActive) {
-        sketch.image(mandelbrotImg, bounds[0].west, bounds[1].north);
+        sketch.image(mandelbrotImg, bounds[0].west, bounds[0].north);
         sketch.image(juliaImgs[0], bounds[1].west, bounds[1].north);
 
-        drawLastPoint();
+        if (typeof selectedPoints[0] !== 'undefined') {
+          drawLastPoint();
+        }
       }
     }
 
     // Toggle the color visibility
     document.getElementById("toggle-color").onclick = () => {
       isColorModeActive = !isColorModeActive;
-      document.getElementById("toggle-color").style.backgroundColor = isColorModeActive ? "#B01A00" : "#ffffff2f";
+      document.getElementById("toggle-color").setAttribute("aria-pressed", isColorModeActive);
 
-      // Draws the Mandelbrot set with the updated colors
-      drawMandelbrotSet();
-
-      // If a point is selected, draws the Julia set with the updated colors
-      if (typeof selectedPoints[0] !== 'undefined') {
-        drawLastPoint();
-        drawJuliaSet(selectedPoints[0], 1, 0, { x: plotSize / 2, y: plotSize / 2 });
-
-        // If an area is selected, draws the zoomed Julia set
-        if (isAreaSelected) {
-          drawZoomedPlot();
-        }
-      }
+      redraw();
     }
+
+    // The theme changes the colors of the plots
+    window.addEventListener("themechange", redraw);
 
     // Executes when the input box changes
     maxIterationInputBox.onchange = () => {
@@ -440,23 +455,11 @@ let mainSketch = new p5((sketch) => {
       maxIterationInputBox.value = newMaxIteration;
       mathUtils.setMaxIteration(newMaxIteration);
 
-      // Draws the Mandelbrot set with the updated max iteration value
-      drawMandelbrotSet();
-
-      // If a point is selected, draws the Julia set
-      if (typeof selectedPoints[0] !== 'undefined') {
-        drawLastPoint();
-        drawJuliaSet(selectedPoints[0], 1, 0, { x: plotSize / 2, y: plotSize / 2 });
-
-        // If an area is selected, draws the zoomed Julia set
-        if (isAreaSelected) {
-          drawZoomedPlot();
-        }
-      }
+      redraw();
     }
 
-    // Executes when a key is released while in the input box
-    maxIterationInputBox.onkeyup = () => {
+    // Executes while the value changes
+    maxIterationInputBox.oninput = () => {
 
       // If the max iteration value is too high, a warning is displayed
       if (maxIterationInputBox.value > 150) {
@@ -468,9 +471,14 @@ let mainSketch = new p5((sketch) => {
 
     // Clears old points when the designated button is pressed
     document.getElementById("clear-points").onclick = () => {
+      // A zoomed area has no points to clear
+      if (isAreaSelected) {
+        return;
+      }
+
       sketch.image(mandelbrotImg, bounds[0].west, bounds[0].north);
 
-      if (selectedPoints[0] !== 'undefined') {
+      if (typeof selectedPoints[0] !== 'undefined') {
         drawLastPoint();
       }
     }
@@ -581,24 +589,20 @@ let mainSketch = new p5((sketch) => {
 
     // Executes only if the selection is ongoing and a point was selected
     if (isSelectingArea && typeof selectedPoints[0] !== 'undefined') {
+      if (hasDragged) {
+        // Sets selecting to false, selected to true
+        isSelectingArea = false;
+        isAreaSelected = true;
 
-      // Sets selecting to false, selected to true
-      isSelectingArea = false;
-      isAreaSelected = true;
-
-      // Draws the zoomed Julia plot
-      drawZoomedPlot();
-    }
-
-    if (isInside(1, { x: sketch.mouseX, y: sketch.mouseY })) {
-      if (isAreaSelected && typeof selectedPoints[0] !== 'undefined') {
-
-        // Executes only if the mouse is moved by 1 pixel approximately
-        if (Math.abs((startPoint.x - sketch.mouseX) * (startPoint.y - sketch.mouseY)) < 1) {
-          deselect();
-        }
+        // Draws the zoomed Julia plot
+        drawZoomedPlot();
+      } else {
+        // A single click deselects
+        deselect();
       }
     }
+
+    isSelectingArea = false;
   }
 
   /**
@@ -610,11 +614,6 @@ let mainSketch = new p5((sketch) => {
 
     // Executes only if selection process is ongoing and a point was selected
     if (isSelectingArea && typeof selectedPoints[0] !== 'undefined') {
-
-      // Shows the selection rectangle
-      if (selectionRectangle.style('visibility') === 'hidden') {
-        selectionRectangle.style('visibility', 'visible');
-      }
 
       // Gets the mouse position
       const c = { x: sketch.mouseX, y: sketch.mouseY };
@@ -631,21 +630,25 @@ let mainSketch = new p5((sketch) => {
         y: (c.y > startPoint.y ? startPoint.y : startPoint.y - selectionSize)
       };
 
-      // Converts the anchor points and the selection size to Cartesian
-      selectionCartesianCorner = toCartesian(anchorPoint, origins[1]);
-      selectionCartesianSize = selectionSize * unitsPerPixel;
-
       // Executes only if the selection square is inside the Julia container
       if (
+        selectionSize > 3 &&
         isInside(1, anchorPoint) &&
         isInside(1, { x: anchorPoint.x + selectionSize, y: anchorPoint.y + selectionSize })
       ) {
+        hasDragged = true;
+
+        // Converts the anchor points and the selection size to Cartesian
+        selectionCartesianCorner = toCartesian(anchorPoint, origins[1]);
+        selectionCartesianSize = selectionSize * unitsPerPixel;
+
         // Sets the selection rectangle position and size
         selectionRectangle.position(
           anchorPoint.x - bounds[1].west,
           anchorPoint.y - bounds[1].north
         );
         selectionRectangle.size(selectionSize, selectionSize);
+        selectionRectangle.style('visibility', 'visible');
       }
     }
   }
@@ -669,6 +672,7 @@ let mainSketch = new p5((sketch) => {
       // Sets selected to false, selecting to true
       isSelectingArea = true;
       isAreaSelected = false;
+      hasDragged = false;
     }
   }
 
@@ -834,7 +838,7 @@ let mainSketch = new p5((sketch) => {
     sketch.image(mandelbrotImg, bounds[0].west, bounds[0].north, plotSize, plotSize);
 
     // Resets the style of the Mandelbrot container
-    plotContainers[0].style('border-color', '#b4b4b4');
+    plotContainers[0].style('border-color', 'var(--line)');
     plotContainers[0].style('border-width', '1px');
     plotContainers[0].style('transform: translate(0px,0px)')
 
@@ -929,6 +933,30 @@ let mainSketch = new p5((sketch) => {
   }
 
   /**
+   * Color of a pixel, given by the number of iterations.
+   * @param {number}  iterations Number of iterations before escaping.
+   * @param {boolean} isInSet    True if it never escaped: black, or white on the light theme.
+   */
+  function pixelColor(iterations, isInSet) {
+    const isLight = document.documentElement.dataset.theme === "light";
+    const ratio = iterations / mathUtils.getMaxIteration();
+
+    if (isInSet) {
+      return sketch.color(0, 0, isLight ? 100 : 0);
+    }
+
+    if (isColorModeActive) {
+      // Dark: from red (0) to yellow (17). Light: from pale yellow to red
+      return isLight ?
+        sketch.color((1 - ratio) * 17, 25 + ratio * 75, 100 - ratio * 20) :
+        sketch.color(ratio * 17, 100, 25 + ratio * 75);
+    }
+
+    const brightness = 2 + ratio * 98;
+    return sketch.color(0, 0, isLight ? 100 - brightness : brightness);
+  }
+
+  /**
    * Draws the Mandelbrot set plot.
    */
   function drawMandelbrotSet() {
@@ -943,16 +971,9 @@ let mainSketch = new p5((sketch) => {
           toCartesian({ x: x, y: y }, { x: plotSize / 2, y: plotSize / 2 })
         );
 
-        const minBrightness = isColorModeActive ? 25 : 2;
-        const maxBrightness = 100 - minBrightness;
-
         // The color of the pixel is given by the number of iteration
         // If the point "is Mandelbrot", the color is set to black
-        mandelbrotImg.set(x, y, sketch.color(
-          isColorModeActive ? (m / mathUtils.getMaxIteration()) * 17 : 0, // Hue: red (0) to yellow (17)
-          isColorModeActive ? 100 : 0, // Saturation
-          isMandelbrot ? 0 : minBrightness + (m / mathUtils.getMaxIteration()) * maxBrightness) // Brightness
-        );
+        mandelbrotImg.set(x, y, pixelColor(m, isMandelbrot));
       }
     }
 
@@ -982,16 +1003,9 @@ let mainSketch = new p5((sketch) => {
           c
         );
 
-        const minBrightness = isColorModeActive ? 25 : 2;
-        const maxBrightness = 100 - minBrightness;
-
         // The color of the pixel is given by the number of iterations
         // If the point is "is Julia", the color is set to black
-        juliaImgs[imgIndex].set(x, y, sketch.color(
-          isColorModeActive ? (i / mathUtils.getMaxIteration()) * 17 : 0, // Hue: red (0) to yellow (17)
-          isColorModeActive ? 100 : 0, // Saturation
-          isJulia ? 0 : minBrightness + (i / mathUtils.getMaxIteration()) * maxBrightness) // Brightness
-        );
+        juliaImgs[imgIndex].set(x, y, pixelColor(i, isJulia));
 
         /**
          * NOTE:

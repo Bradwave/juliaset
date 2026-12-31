@@ -13,6 +13,7 @@
 
     <link rel="icon" type="image/png" href="images/icon.png" />
     <link rel="stylesheet" href="css/juliaset.css">
+    <script src="js/theme.js" data-default="dark"></script>
 </head>
 
 <body>
@@ -66,23 +67,19 @@
         <div id="zoom"></div>
 
         <div id="options" class="options-panel">
-            <span class="options-text">
-                <span id="toggle-axes" class="toggle-dot"></span>
-                axes
-                <!-- br -->
-                <span id="toggle-coordinates" class="toggle-dot"></span>
-                coordinates
-                <span style="margin-left: 2pt;">|</span>
-                <span id="clear-points" class="clear-points">⦻</span>
-                <br>
-                <span id="toggle-path" class="toggle-dot" style="background-color: #ffffff2f;"></span>
-                path mode
-                <span>| iter:</span>
-                <input id="max-iteration-box" class="input-box" type="text" maxlength="4" value="80">
-                <span id="iteration-warning" class="warning">⚠</span>
-                <br>
-                <span id="toggle-color" class="toggle-dot" style="background-color: #ffffff2f;"></span>
-                color
+            <button type="button" id="toggle-axes" class="option" aria-pressed="true"><span class="toggle-dot"></span>axes</button>
+            <button type="button" id="toggle-coordinates" class="option" aria-pressed="true"><span class="toggle-dot"></span>coordinates</button>
+            <button type="button" id="toggle-path" class="option" aria-pressed="false"
+                title="Press a point to see where it goes at every iteration"><span class="toggle-dot"></span>path mode</button>
+            <button type="button" id="toggle-color" class="option" aria-pressed="false"><span class="toggle-dot"></span>color</button>
+            <button type="button" id="clear-points" class="option" title="Only the last point stays"><span class="clear-points">⦻</span>clear</button>
+            <label class="option">iter:
+                <input id="max-iteration-box" class="input-box" type="text" inputmode="numeric" maxlength="4" value="80">
+                <span id="iteration-warning" class="warning" title="It could take a while">⚠</span>
+            </label>
+            <span id="view-buttons">
+                <button data-view="theme"></button>
+                <button data-view="full"></button>
             </span>
         </div>
 
@@ -92,8 +89,6 @@
     <script src="js/juliaset.js"></script>
     <script src="js/math-utils.js"></script>
     <script src="js/gui-handler.js"></script>
-
-    </div>
 </body>
 
 </html>
