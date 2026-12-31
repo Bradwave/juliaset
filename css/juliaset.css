@@ -253,10 +253,50 @@ div.loading-container {
     visibility: hidden;
 }
 
-.close-container {
+/* --  2.3.4 Zoom -- */
+
+.zoom, .hint {
     position: absolute;
-    top: -2px;
-    right: -16px;
+    z-index: 99999;
+    right: 0;
+    bottom: 0;
+    padding: 6px 8px;
+    border: none;
+    background-color: var(--shade);
+    color: var(--text);
+    font-size: 14px;
+}
+
+.zoom {
+    cursor: pointer;
+}
+
+.zoom[hidden], .hint[hidden] {
+    display: none;
+}
+
+.zoom sup {
+    font-size: 10px;
+}
+
+.hint {
+    pointer-events: none;
+}
+
+.hint::before {
+    content: "scroll to zoom";
+}
+
+@media (pointer: coarse) {
+    .hint::before {
+        content: "pinch to zoom";
+    }
+}
+
+@media (hover: hover) {
+    .zoom:hover {
+        color: var(--accent);
+    }
 }
 
 /* -- 2.4 Loaders -- */
