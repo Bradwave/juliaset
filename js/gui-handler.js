@@ -30,7 +30,7 @@ let guiHandler = new function () {
     // Toggle the axes visibility
     document.getElementById("toggle-axes").onclick = () => {
         showAxes = !showAxes;
-        document.getElementById("toggle-axes").setAttribute("aria-pressed", showAxes);
+        document.getElementById("toggle-axes").style.backgroundColor = showAxes ? "#B01A00" : "#ffffff2f";
         document.getElementsByClassName("cartesian-plane").forEach(e => {
             e.style.visibility = showAxes ? "visible" : "hidden";
             e.children.forEach(c => {
@@ -42,7 +42,7 @@ let guiHandler = new function () {
     // Toggle the coordinates visibility
     document.getElementById("toggle-coordinates").onclick = () => {
         showCoordinates = !showCoordinates;
-        document.getElementById("toggle-coordinates").setAttribute("aria-pressed", showCoordinates);
+        document.getElementById("toggle-coordinates").style.backgroundColor = showCoordinates ? "#B01A00" : "#ffffff2f";
         document.getElementsByClassName("coordinates").forEach(e => {
             e.style.visibility = showCoordinates ? "visible" : "hidden";
         })

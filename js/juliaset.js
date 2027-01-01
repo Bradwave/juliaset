@@ -7,21 +7,6 @@ let mainSketch = new p5((sketch) => {
   |   General variables
   */
 
-  /** Maximum number of iterations of the whole sets: a deeper view needs more.
-   * @type {number} */
-  let maxIteration = 80;
-
-  /**
-   * What each plot shows: the center (precise, see precise.js) and the zoom.
-   * When an area of the Julia set is selected, the first plot shows it.
-   */
-  const wholeView = () => ({ x: 0n, y: 0n, zoom: 1 });
-  let mandelbrotView = wholeView();
-  let views = [mandelbrotView, wholeView()];
-
-  /** Point c of the Julia set (precise). */
-  let juliaPoint;
-
   /** Array of origins for the mandelbrot and julia sets plots.
    * @type {Array<{x: number, y: number}>} */
   let origins = [];
@@ -43,6 +28,12 @@ let mainSketch = new p5((sketch) => {
   let unitsPerPixel;
 
   // Rendering
+
+  /** Mandelbrot image. */
+  let mandelbrotImg;
+
+  /** Julia image. */
+  let juliaImgs = [];
 
   /** True if color mode is active, false otherwise */
   let isColorModeActive = false;
@@ -86,6 +77,9 @@ let mainSketch = new p5((sketch) => {
   /** Mandelbrot info container */
   let mandelbrotInfo;
 
+  // Mandelbrot Cartesian System
+  let mXAxis, mYAxis, mXArrow, mYArrow;
+
   /** Options panel. */
   let optionsPanel;
 
@@ -93,33 +87,27 @@ let mainSketch = new p5((sketch) => {
   |   Selections variables
   */
 
-  /** Last selected points in Cartesian coordinates (precise).
-    * @type {Array} */
+  /** Last selected point in Cartesian coordinates.
+    * @type {Array.<Number>} */
   let selectedPoints = [];
-
-  /** Points drawn on the Mandelbrot set. */
-  let drawnPoints = [];
-
-  /** Paths drawn on the plots, in path mode: z and c of each. */
-  let paths = [null, null];
 
   /** Selection starting point. */
   let startPoint;
+
+  /** North-West corner of selection. */
+  let selectionCartesianCorner;
+
+  /** Origin proportions of zoomed plot. */
+  let originProportions = [];
+
+  /** Size of selection square. */
+  let selectionCartesianSize;
 
   /** True if user is selecting an area, false otherwise */
   let isSelectingArea = false;
 
   /** True if user has selected an area, false otherwise. */
   let isAreaSelected = false;
-
-  /** The selected area. */
-  let selectionView;
-
-  /** True if the user is moving a zoomed plot, false otherwise. */
-  let hasMoved = false;
-
-  /** True if the user has moved enough to select something, false otherwise. */
-  let hasDragged = false;
 
   /*_______________________________________
     |   Path mode
@@ -158,14 +146,16 @@ let mainSketch = new p5((sketch) => {
     // Sets the plots positions.
     updateGeometry();
 
+    // Sets background to black, prepares to draw red points.
+    sketch.background(0);
+    setPointOptions();
+
+    // Draws the Mandelbrot set.
+    drawMandelbrotSet();
+
     // Gets the HTML elements and updates them.
     configHtmlElements();
     updateHtmlElements();
-
-    // Draws the Mandelbrot set.
-    renderer.onchange = paintPlot;
-    renderer.onwait = showLoader;
-    redraw();
   }
 
   /**
@@ -187,14 +177,22 @@ let mainSketch = new p5((sketch) => {
     // Clears the canvas
     sketch.clear();
 
+    // Prepares teh options for drawing red points
+    setPointOptions();
+
     // Updates the HTML elements (plot containers and options panel)
     updateHtmlElements();
 
     // Displays the loaders while waiting
-    plotLoaders.forEach((loader, i) => showLoader(i, true));
+    plotLoaders.forEach(e => {
+      e.style.visibility = "visible";
+      e.style.animationPlayState = "running";
+    });
 
-    // Hides what is over the plots
+    // Hides the point highlight
     pointHighlight.style('visibility', 'hidden');
+
+    // Hides the selection area
     selectionRectangle.style('visibility', 'hidden');
 
     /*_____________________________
@@ -204,25 +202,48 @@ let mainSketch = new p5((sketch) => {
     // Waits before drawing
     clearTimeout(resizeTimeout);
     resizeTimeout = setTimeout(() => {
-      plotLoaders.forEach((loader, i) => showLoader(i, false));
-      redraw();
+
+      // Hides loaders after waiting
+      plotLoaders.forEach(e => {
+        e.style.visibility = "hidden";
+        e.style.animationPlayState = "paused";
+      });
+
+      // Shows the point highlight
+      pointHighlight.style('visibility', 'visible');
+
+      // Executes if an area is selected
+      if (isAreaSelected) {
+
+        // Draws the Mandelbrot plot and zoomed Julia plot on top
+        drawMandelbrotSet();
+        drawZoomedPlot();
+
+        // Makes the selection area visible
+        selectionRectangle.style('visibility', 'visible');
+
+        // Sets the selection position and size
+        const selectionPosition = toScreenCoordinates(selectionCartesianCorner, origins[1])
+        selectionRectangle.position(
+          selectionPosition.x - bounds[1].west,
+          selectionPosition.y - bounds[1].north
+        );
+        selectionRectangle.size(
+          selectionCartesianSize * pixelsPerUnit,
+          selectionCartesianSize * pixelsPerUnit
+        );
+      } else {
+        drawMandelbrotSet();
+      }
+
+      // If a point was selected, draws the point and the Julia set
+      if (typeof selectedPoints[0] !== 'undefined') {
+        if (!isAreaSelected) {
+          drawLastPoint();
+        }
+        drawJuliaSet(selectedPoints[0], 1, 0, { x: plotSize / 2, y: plotSize / 2 });
+      }
     }, waitTime);
-  }
-
-  /**
-   * Shows or hides the loader of a plot.
-   */
-  function showLoader(i, isVisible) {
-    plotLoaders[i].style.visibility = isVisible ? "visible" : "hidden";
-    plotLoaders[i].style.animationPlayState = isVisible ? "running" : "paused";
-  }
-
-  /**
-   * Draws everything there is again.
-   */
-  function redraw() {
-    drawPlot(0);
-    drawPlot(1);
   }
 
   /**
@@ -274,8 +295,9 @@ let mainSketch = new p5((sketch) => {
     // Sets the plot size to 4 Cartesian unit.
     plotSize = pixelsPerUnit * 4;
 
-    renderer.resize(0, plotSize);
-    renderer.resize(1, plotSize);
+    mandelbrotImg = sketch.createImage(plotSize, plotSize);
+    juliaImgs[0] = sketch.createImage(plotSize, plotSize);
+    juliaImgs[1] = sketch.createImage(plotSize, plotSize);
   }
 
   /**
@@ -335,7 +357,7 @@ let mainSketch = new p5((sketch) => {
 
     // Selected coordinates
     selectedCoordinates = document.getElementsByClassName("selected coordinates");
-    [...selectedCoordinates].forEach((e, i) => {
+    selectedCoordinates.forEach((e, i) => {
       e.style.opacity = 1 - i / selectedCoordinates.length;
     });
 
@@ -348,6 +370,12 @@ let mainSketch = new p5((sketch) => {
 
     // Mandelbrot info container
     mandelbrotInfo = document.getElementById("mandelbrot-info");
+
+    // Mandelbrot Cartesian system
+    mXAxis = document.getElementById("x-axis");
+    mYAxis = document.getElementById("y-axis");
+    mXArrow = document.getElementById("x-arrow");
+    mYArrow = document.getElementById("y-arrow");
 
     // Options panel
     optionsPanel = sketch.select('#options');
@@ -366,47 +394,69 @@ let mainSketch = new p5((sketch) => {
     // Toggle path mode
     document.getElementById("toggle-path").onclick = () => {
       isPathModeActive = !isPathModeActive;
-      document.getElementById("toggle-path").setAttribute("aria-pressed", isPathModeActive);
+      document.getElementById("toggle-path").style.backgroundColor = isPathModeActive ? "#B01A00" : "#ffffff2f";
 
       // Deselect an eventually selected area
       if (isAreaSelected) {
         deselect();
       }
 
-      // When path mode is deactivated, the paths go away
+      // When path mode is deactivated, the Mandelbrot and Julia sets plots are reset
       if (!isPathModeActive) {
-        paths = [null, null];
-        paintPlot(0);
-        paintPlot(1);
+        sketch.image(mandelbrotImg, bounds[0].west, bounds[1].north);
+        sketch.image(juliaImgs[0], bounds[1].west, bounds[1].north);
+
+        drawLastPoint();
       }
     }
 
     // Toggle the color visibility
     document.getElementById("toggle-color").onclick = () => {
       isColorModeActive = !isColorModeActive;
-      document.getElementById("toggle-color").setAttribute("aria-pressed", isColorModeActive);
+      document.getElementById("toggle-color").style.backgroundColor = isColorModeActive ? "#B01A00" : "#ffffff2f";
 
-      renderer.setColors(isColorModeActive);
+      // Draws the Mandelbrot set with the updated colors
+      drawMandelbrotSet();
+
+      // If a point is selected, draws the Julia set with the updated colors
+      if (typeof selectedPoints[0] !== 'undefined') {
+        drawLastPoint();
+        drawJuliaSet(selectedPoints[0], 1, 0, { x: plotSize / 2, y: plotSize / 2 });
+
+        // If an area is selected, draws the zoomed Julia set
+        if (isAreaSelected) {
+          drawZoomedPlot();
+        }
+      }
     }
-
-    // The theme changes the colors of the plots
-    window.addEventListener("themechange", () => renderer.setColors(isColorModeActive));
 
     // Executes when the input box changes
     maxIterationInputBox.onchange = () => {
 
       // Sets the new max iteration value
       let newMaxIteration = parseInt(
-        maxIterationInputBox.value > 1 ? maxIterationInputBox.value : 1
+        maxIterationInputBox.value > 0 ? maxIterationInputBox.value : 0
       );
       maxIterationInputBox.value = newMaxIteration;
-      maxIteration = newMaxIteration;
+      mathUtils.setMaxIteration(newMaxIteration);
 
-      redraw();
+      // Draws the Mandelbrot set with the updated max iteration value
+      drawMandelbrotSet();
+
+      // If a point is selected, draws the Julia set
+      if (typeof selectedPoints[0] !== 'undefined') {
+        drawLastPoint();
+        drawJuliaSet(selectedPoints[0], 1, 0, { x: plotSize / 2, y: plotSize / 2 });
+
+        // If an area is selected, draws the zoomed Julia set
+        if (isAreaSelected) {
+          drawZoomedPlot();
+        }
+      }
     }
 
-    // Executes while the value changes
-    maxIterationInputBox.oninput = () => {
+    // Executes when a key is released while in the input box
+    maxIterationInputBox.onkeyup = () => {
 
       // If the max iteration value is too high, a warning is displayed
       if (maxIterationInputBox.value > 150) {
@@ -418,8 +468,11 @@ let mainSketch = new p5((sketch) => {
 
     // Clears old points when the designated button is pressed
     document.getElementById("clear-points").onclick = () => {
-      drawnPoints = selectedPoints.slice(0, 1);
-      paintPlot(0);
+      sketch.image(mandelbrotImg, bounds[0].west, bounds[0].north);
+
+      if (selectedPoints[0] !== 'undefined') {
+        drawLastPoint();
+      }
     }
 
     // Plot containers shared listeners for coordinates
@@ -430,36 +483,48 @@ let mainSketch = new p5((sketch) => {
 
         // Gets the mouse position and converts it to Cartesian coordinates
         const c = { x: sketch.mouseX, y: sketch.mouseY };
-        const p = toPlane(i, c);
+        const p = (i == 0 && isAreaSelected) ?
+          toCartesian(c, {
+            x: bounds[0].west + originProportions.x * plotSize,
+            y: bounds[0].north + originProportions.y * plotSize
+          }, selectionCartesianSize / plotSize) :
+          toCartesian(c, origins[i]);
 
         // Edits the displayed coordinates of the cursor
-        coordinates[i].innerHTML = coordinatesToString(p, views[i].zoom);
+        coordinates[i].innerHTML = coordinatesToString(p, 2);
       });
 
       // Hides the coordinates of the cursor when the mouse pointer leaves the plot container
       container.mouseOut(() => {
         coordinates[i].innerHTML = "";
       });
-
-      addZoom(container.elt, i);
     });
 
     // Executes when the mouse is clicked in the Mandelbrot container
     plotContainers[0].mouseClicked(() => {
 
-      // Executes only if an area is not selected, and it is not the end of a movement
-      if (!isAreaSelected && !hasMoved) {
+      // Executes only if an area is not selected
+      if (!isAreaSelected) {
 
         // Gets the mouse position
         const c = { x: sketch.mouseX, y: sketch.mouseY };
 
-        // Adds the selected points at the beginning of the selected points array
-        const point = toPlane(0, c);
-        selectedPoints.unshift(point);
-        drawnPoints.push(point);
+        // Executes if path mode is active
+        if (isPathModeActive) {
 
-        // Stores the path on the Mandelbrot set, if path mode is active
-        paths = [isPathModeActive ? { z: { x: 0n, y: 0n }, c: point } : null, null];
+          // Draws the path on the Mandelbrot set
+          drawPath({ x: 0, y: 0 }, toCartesian(c, origins[0]), 0);
+        }
+
+        // Draws the corresponding point
+        setPointOptions();
+        sketch.point(c.x, c.y);
+
+        // Moves the point highlight to correct position
+        pointHighlight.position(
+          c.x - bounds[0].west - pointHighlightRadius - 0.25,
+          c.y - bounds[0].north - pointHighlightRadius
+        );
 
         // Plays the point highlight animation
         pointHighlight.style('webkitAnimation', 'none');
@@ -467,34 +532,38 @@ let mainSketch = new p5((sketch) => {
           pointHighlight.style('webkitAnimation', '');
         }, 10);
 
+        // Adds the selected points at the beginning of the selected points array
+        selectedPoints.unshift(toCartesian(c, origins[0]));
+
         // Keeps the selected points array the correct length
         selectedPoints = selectedPoints.slice(0, selectedCoordinates.length);
 
         // Updates the displayed coordinates of the selected points
         selectedPoints.forEach((p, i) => {
-          selectedCoordinates[i].innerHTML = coordinatesToString(p, views[0].zoom);
+          selectedCoordinates[i].innerHTML = coordinatesToString(p, 2);
         })
 
-        // Draws the point, and the whole Julia set
-        paintPlot(0);
-        juliaPoint = point;
-        views[1] = wholeView();
-        drawPlot(1);
+        // Draws the Julia set
+        drawJuliaSet(selectedPoints[0], 1, 0, { x: plotSize / 2, y: plotSize / 2 });
       }
     });
 
+    // Executes when the mouse is pressed in the Julia container
+    plotContainers[1].mousePressed(() => {
+      // Where the code was in the old version, which didn't support touch
+    });
+
+    // Executes only if a mouse button is released
+    plotContainers[1].mouseReleased(() => {
+      // 
+    });
   }
 
   /**
    * Overwrites the p5 function.
    * Gets called when the touch starts.
    */
-  sketch.touchStarted = function (e) {
-    // The buttons are over the plots
-    if (e && e.target.closest && e.target.closest("button")) {
-      return;
-    }
-
+  sketch.touchStarted = function () {
     // Saves the starting point of the selection
     startPoint = { x: sketch.mouseX, y: sketch.mouseY };
 
@@ -512,20 +581,24 @@ let mainSketch = new p5((sketch) => {
 
     // Executes only if the selection is ongoing and a point was selected
     if (isSelectingArea && typeof selectedPoints[0] !== 'undefined') {
-      if (hasDragged) {
-        // Sets selecting to false, selected to true
-        isSelectingArea = false;
-        isAreaSelected = true;
 
-        // Draws the area in the other plot
-        showArea();
-      } else {
-        // A single click deselects
-        deselect();
-      }
+      // Sets selecting to false, selected to true
+      isSelectingArea = false;
+      isAreaSelected = true;
+
+      // Draws the zoomed Julia plot
+      drawZoomedPlot();
     }
 
-    isSelectingArea = false;
+    if (isInside(1, { x: sketch.mouseX, y: sketch.mouseY })) {
+      if (isAreaSelected && typeof selectedPoints[0] !== 'undefined') {
+
+        // Executes only if the mouse is moved by 1 pixel approximately
+        if (Math.abs((startPoint.x - sketch.mouseX) * (startPoint.y - sketch.mouseY)) < 1) {
+          deselect();
+        }
+      }
+    }
   }
 
   /**
@@ -537,6 +610,11 @@ let mainSketch = new p5((sketch) => {
 
     // Executes only if selection process is ongoing and a point was selected
     if (isSelectingArea && typeof selectedPoints[0] !== 'undefined') {
+
+      // Shows the selection rectangle
+      if (selectionRectangle.style('visibility') === 'hidden') {
+        selectionRectangle.style('visibility', 'visible');
+      }
 
       // Gets the mouse position
       const c = { x: sketch.mouseX, y: sketch.mouseY };
@@ -553,27 +631,21 @@ let mainSketch = new p5((sketch) => {
         y: (c.y > startPoint.y ? startPoint.y : startPoint.y - selectionSize)
       };
 
+      // Converts the anchor points and the selection size to Cartesian
+      selectionCartesianCorner = toCartesian(anchorPoint, origins[1]);
+      selectionCartesianSize = selectionSize * unitsPerPixel;
+
       // Executes only if the selection square is inside the Julia container
       if (
-        selectionSize > 3 &&
         isInside(1, anchorPoint) &&
         isInside(1, { x: anchorPoint.x + selectionSize, y: anchorPoint.y + selectionSize })
       ) {
-        hasDragged = true;
-
-        // Converts the selection to Cartesian
-        selectionView = {
-          ...toPlane(1, { x: anchorPoint.x + selectionSize / 2, y: anchorPoint.y + selectionSize / 2 }),
-          zoom: plotSize / selectionSize
-        };
-
         // Sets the selection rectangle position and size
         selectionRectangle.position(
           anchorPoint.x - bounds[1].west,
           anchorPoint.y - bounds[1].north
         );
         selectionRectangle.size(selectionSize, selectionSize);
-        selectionRectangle.style('visibility', 'visible');
       }
     }
   }
@@ -583,18 +655,20 @@ let mainSketch = new p5((sketch) => {
     // Executes if math mode is active, no selection is ongoing and a point is selected
     if (isPathModeActive && !isSelectingArea && typeof selectedPoints[0] !== 'undefined') {
 
-      // Stores the path of the point on the Julia set
-      paths[1] = { z: toPlane(1, startPoint), c: juliaPoint };
-      paintPlot(1);
+      // Draws the path of the point on the Julia set
+      drawPath(toCartesian(startPoint, origins[1]), selectedPoints[0], 1);
+
+      // Draws the selected point
+      setPointOptions();
+      sketch.point(startPoint.x, startPoint.y);
     }
 
-    // Executes if path mode is not active: a zoomed plot is moved instead, and two fingers zoom
-    if (!isPathModeActive && views[1].zoom === 1 && !hasMoved) {
+    // Executes if path mode is not active
+    if (!isPathModeActive) {
 
       // Sets selected to false, selecting to true
       isSelectingArea = true;
       isAreaSelected = false;
-      hasDragged = false;
     }
   }
 
@@ -607,11 +681,8 @@ let mainSketch = new p5((sketch) => {
     isSelectingArea = false;
     isAreaSelected = false;
 
-    // Shows the Mandelbrot set again, as it was
-    views[0] = mandelbrotView;
-    plotContainers[0].style('border-color', 'var(--line)');
-    mandelbrotInfo.style.visibility = "visible";
-    drawPlot(0);
+    // Resets the Mandelbrot plot
+    resetMandelbrotPlot();
 
     // Hides the selection square
     selectionRectangle.style('visibility', 'hidden');
@@ -633,166 +704,30 @@ let mainSketch = new p5((sketch) => {
   }
 
   /**
-   * Converts a point of the screen to Cartesian coordinates.
-   * @param {number}                  i Index of the plot container.
-   * @param {{ x: number, y: number}} c Point in screen coordinates.
-   * @returns {{ x: bigint, y: bigint}} Point in Cartesian coordinates (precise).
+   * Converts a point to a Cartesian coordinates system, given the origin and units per Pixel.
+   * @param {{ x: number, y: number}}   p            Point in screen coordinates to be converted.
+   * @param {{ x: number, y: number}}   screenOrigin Origin in screen coordinates.
+   * @param {number}                    scaleFactor  Units per pixel (global UPP by default).
+   * @returns {{ x: number, y: number}}              Point in Cartesian coordinates.
    */
-  function toPlane(i, c) {
-    const { x, y, zoom } = views[i];
+  const toCartesian = function (p, screenOrigin, scaleFactor = unitsPerPixel) {
     return {
-      x: x + precise.from((c.x - origins[i].x) * unitsPerPixel / zoom),
-      y: y + precise.from((origins[i].y - c.y) * unitsPerPixel / zoom)
+      x: (p.x - screenOrigin.x) * scaleFactor,
+      y: (screenOrigin.y - p.y) * scaleFactor
     };
   }
 
   /**
-   * Converts a point to the screen coordinates system.
-   * @param {number}                  i Index of the plot container.
-   * @param {{ x: bigint, y: bigint}} p Point in Cartesian coordinates (precise).
-   * @returns {{ x: number, y: number}} Point in screen coordinates.
+   * Converts a point to the screen coordinates system, given the origin in screen coordinates.
+   * @param {{ x: number, y: number}}   p            Point in Cartesian coordinates to be converted.
+   * @param {{ x: number, y: number}}   screenOrigin Origin in screen coordinates.
+   * @returns {{ x: number, y: number}}              Point in screen coordinates.
    */
-  function toScreen(i, p) {
-    const { x, y, zoom } = views[i];
+  const toScreenCoordinates = function (p, screenOrigin) {
     return {
-      x: origins[i].x + precise.toNumber(p.x - x) * pixelsPerUnit * zoom,
-      y: origins[i].y - precise.toNumber(p.y - y) * pixelsPerUnit * zoom
+      x: p.x * pixelsPerUnit + screenOrigin.x,
+      y: screenOrigin.y - p.y * pixelsPerUnit
     };
-  }
-
-  /*_______________________________________
-  | Zoom
-  */
-
-  /**
-   * Zooms a plot in or out, around a point that stays where it is.
-   * @param {number}                  i      Index of the plot container.
-   * @param {{ x: number, y: number}} c      Point in screen coordinates.
-   * @param {number}                  factor More than 1 to get closer.
-   */
-  function zoomAt(i, c, factor) {
-    // There is no Julia set yet
-    if (i == 1 && !juliaPoint) return;
-
-    // The selected area belongs to the whole set
-    if (i == 1 && isAreaSelected) deselect();
-
-    const fixed = toPlane(i, c);
-    const zoom = Math.min(precise.MAX_ZOOM, Math.max(1, views[i].zoom * factor));
-    const scale = unitsPerPixel / zoom;
-    setView(i, {
-      x: fixed.x - precise.from((c.x - origins[i].x) * scale),
-      y: fixed.y - precise.from((origins[i].y - c.y) * scale),
-      zoom: zoom
-    });
-  }
-
-  /**
-   * Changes what a plot shows, never outside of the whole set.
-   */
-  function setView(i, view) {
-    const most = precise.from(2 - 2 / view.zoom);
-    const inside = (value) => value > most ? most : (value < -most ? -most : value);
-    Object.assign(views[i], { x: inside(view.x), y: inside(view.y), zoom: view.zoom });
-
-    document.getElementById("hint").hidden = true;
-
-    // Once for every frame, even if the wheel is faster
-    if (!waitingPlots.has(i)) {
-      waitingPlots.add(i);
-      requestAnimationFrame(() => {
-        waitingPlots.delete(i);
-        drawPlot(i);
-      });
-    }
-  }
-
-  const waitingPlots = new Set();
-
-  /**
-   * Wheel, pinch, drag and button to zoom and move a plot.
-   */
-  function addZoom(container, i) {
-    /** Fingers (or mouse) on the plot. */
-    const pointers = new Map();
-    let start;
-
-    const position = (e) => {
-      const canvas = document.querySelector("#canvas canvas").getBoundingClientRect();
-      return { x: e.clientX - canvas.left, y: e.clientY - canvas.top };
-    }
-    const middle = () => {
-      const [a, b = a] = pointers.values();
-      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
-    }
-
-    container.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      const delta = e.deltaY * (e.deltaMode ? 30 : 1) * (e.ctrlKey ? .01 : .0025);
-      zoomAt(i, position(e), Math.exp(-Math.max(-.5, Math.min(.5, delta))));
-    }, { passive: false });
-
-    container.addEventListener("pointerdown", (e) => {
-      if (e.button != 0 || e.target.closest("button")) return;
-      pointers.set(e.pointerId, position(e));
-      if (pointers.size == 1) {
-        start = position(e);
-        hasMoved = false;
-      } else {
-        // Two fingers never select
-        hasMoved = true;
-        if (i == 1 && isSelectingArea) {
-          deselect();
-        }
-      }
-    });
-
-    window.addEventListener("pointermove", (e) => {
-      if (!pointers.has(e.pointerId)) return;
-      const before = middle();
-      pointers.set(e.pointerId, position(e));
-      const now = middle();
-
-      if (pointers.size == 1) {
-        // A small movement is still a click
-        if (views[i].zoom === 1 || (!hasMoved && Math.hypot(now.x - start.x, now.y - start.y) < 4)) return;
-        if (!hasMoved) Object.assign(before, start);
-        hasMoved = true;
-      }
-
-      // What was under the fingers stays there
-      const under = toPlane(i, before);
-      const screen = toScreen(i, under);
-      const scale = unitsPerPixel / views[i].zoom;
-      setView(i, {
-        x: views[i].x + precise.from((screen.x - now.x) * scale),
-        y: views[i].y + precise.from((now.y - screen.y) * scale),
-        zoom: views[i].zoom
-      });
-      if (pointers.size > 1 && before.distance > 0) {
-        zoomAt(i, now, now.distance / before.distance);
-      }
-    });
-
-    const release = (e) => pointers.delete(e.pointerId);
-    window.addEventListener("pointerup", release);
-    window.addEventListener("pointercancel", release);
-
-    // Back to the whole set
-    container.querySelector(".zoom").onclick = (e) => {
-      e.stopPropagation();
-      setView(i, wholeView());
-    }
-  }
-
-  /**
-   * Writes a zoom in a few characters.
-   */
-  function zoomToString(zoom) {
-    if (zoom < 10) return "×" + zoom.toFixed(1);
-    if (zoom < 1e5) return "×" + Math.round(zoom);
-    const exponent = Math.floor(Math.log10(zoom));
-    return "×" + (zoom / 10 ** exponent).toFixed(1) + "·10<sup>" + exponent + "</sup>";
   }
 
   /*_______________________________________
@@ -800,139 +735,13 @@ let mainSketch = new p5((sketch) => {
   */
 
   /**
-   * Converts a point (a,b) into a string with complex number notation a + bi.
-   * @param   {{ x: bigint, y: bigint }} p    Point to be displayed (precise).
-   * @param   {number}                   zoom The deeper the view, the more the digits.
-   * @returns {String}                        String with format a + bi.
+   * Converts a point (a,b) into a string with complex number notation a + bi. 
+   * @param   {{ x: number, y: number }} p Point to be displayed.
+   * @param   {number}                   d Number of digits after the decimal point [0 - 20].
+   * @returns {String}                     String with format a + bi.
    */
-  function coordinatesToString(p, zoom) {
-    const digits = Math.min(10, 2 + Math.floor(Math.log10(zoom)));
-    const [x, y] = [precise.toNumber(p.x), precise.toNumber(p.y)];
-    return (x >= 0 ? "+" : "") + x.toFixed(digits) + (y >= 0 ? "+" : "") + y.toFixed(digits) + "i";
-  }
-
-  /**
-   * Shows the selected area in the first plot.
-   */
-  function showArea() {
-    views[0] = selectionView;
-
-    // Hides the point highlight and the coordinates history, except the last
-    mandelbrotInfo.style.visibility = "hidden";
-    selectedCoordinates[0].style.visibility = "visible";
-
-    // Makes the container border red
-    plotContainers[0].style('border-color', 'var(--accent)');
-
-    drawPlot(0);
-  }
-
-  /**
-   * Draws a plot from the beginning.
-   * @param {number} i Index of the plot container.
-   */
-  function drawPlot(i) {
-    placeAxes(i);
-
-    const zoomButton = plotContainers[i].elt.querySelector(".zoom");
-    zoomButton.hidden = views[i].zoom === 1 || (i == 0 && isAreaSelected);
-    zoomButton.innerHTML = zoomToString(views[i].zoom) + " ↺";
-
-    // The selected area follows the plot that shows it
-    if (i == 0 && isAreaSelected) {
-      const side = plotSize / views[0].zoom;
-      const center = toScreen(1, views[0]);
-      selectionRectangle.style('visibility', 'visible');
-      selectionRectangle.position(center.x - side / 2 - bounds[1].west, center.y - side / 2 - bounds[1].north);
-      selectionRectangle.size(side, side);
-    }
-
-    const c = (i == 1 || isAreaSelected) ? juliaPoint : undefined;
-    if (i == 1 && !c) {
-      paintPlot(1);
-      return;
-    }
-
-    // A deeper view needs more iterations
-    const iterations = Math.round(maxIteration * (1 + .5 * Math.log2(views[i].zoom)));
-    renderer.render(i, views[i], c, iterations);
-  }
-
-  /**
-   * Puts the picture of a plot on the canvas, with paths and points on it.
-   * @param {number} i Index of the plot container.
-   */
-  function paintPlot(i) {
-    const { west, north } = bounds[i];
-    const ctx = sketch.drawingContext;
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(west, north, plotSize, plotSize);
-    ctx.clip();
-    ctx.clearRect(west, north, plotSize, plotSize);
-    ctx.drawImage(renderer.getPicture(i), west, north, plotSize, plotSize);
-
-    const isMandelbrot = i == 0 && !isAreaSelected;
-    if (paths[i] && (i == 1 || isMandelbrot)) {
-      drawPath(paths[i], i);
-    }
-
-    setPointOptions();
-    if (isMandelbrot) {
-      drawnPoints.forEach(p => drawPoint(toScreen(0, p)));
-    } else if (paths[i]) {
-      drawPoint(toScreen(i, paths[i].z));
-    }
-    ctx.restore();
-
-    if (i == 0) {
-      placeHighlight(isMandelbrot);
-    }
-  }
-
-  /**
-   * Draws a point, if it is in the view or close to it.
-   */
-  function drawPoint(c) {
-    if (Math.abs(c.x) < 1e5 && Math.abs(c.y) < 1e5) {
-      sketch.point(c.x, c.y);
-    }
-  }
-
-  /**
-   * Moves the highlight to the last selected point.
-   */
-  function placeHighlight(isMandelbrot) {
-    const c = selectedPoints[0] && toScreen(0, selectedPoints[0]);
-    const isVisible = isMandelbrot && c && isInside(0, c);
-    pointHighlight.style('visibility', isVisible ? 'visible' : 'hidden');
-    if (isVisible) {
-      pointHighlight.position(
-        c.x - bounds[0].west - pointHighlightRadius - .25,
-        c.y - bounds[0].north - pointHighlightRadius
-      );
-    }
-  }
-
-  /**
-   * Moves the axes where 0 is, or hides them.
-   * @param {number} i Index of the plot container.
-   */
-  function placeAxes(i) {
-    const { x, y, zoom } = views[i];
-    const across = 50 - precise.toNumber(x) * zoom * 25;
-    const down = 50 + precise.toNumber(y) * zoom * 25;
-
-    const place = (name, side, value, shift) => {
-      const element = plotContainers[i].elt.querySelector(name);
-      element.style.opacity = value > 0 && value < 100 ? 1 : 0;
-      element.style[side] = Math.max(-1, Math.min(101, value)) - shift + "%";
-    }
-    place(".x.axis", "top", down, 0);
-    place(".right.arrow", "top", down, 1.5);
-    place(".y.axis", "left", across, 0);
-    place(".up.arrow", "left", across, 1.5);
+  function coordinatesToString(p, d) {
+    return (p.x >= 0 ? "+" : "") + p.x.toFixed(d) + (p.y >= 0 ? "+" : "") + p.y.toFixed(d) + "i";
   }
 
   /**
@@ -944,47 +753,257 @@ let mainSketch = new p5((sketch) => {
   }
 
   /**
-   * Plots the path of the point used to evaluate the Mandelbrot and Julia sets.
-   * @param {Object} path      Points z and c in f(z) = z^2 + c (precise).
-   * @param {Number} plotIndex Index of the plot container.
+   * Draws the last selected point and the point highlight.
    */
-  function drawPath(path, plotIndex) {
-    let z = { x: precise.toNumber(path.z.x), y: precise.toNumber(path.z.y) };
-    const c = { x: precise.toNumber(path.c.x), y: precise.toNumber(path.c.y) };
-    const center = { x: precise.toNumber(views[plotIndex].x), y: precise.toNumber(views[plotIndex].y) };
-    const scale = pixelsPerUnit * views[plotIndex].zoom;
+  function drawLastPoint() {
 
-    // Far away the lines have the same direction
-    const far = (value) => Math.max(-1e6, Math.min(1e6, value));
+    // Draws the last selected point
+    const c = toScreenCoordinates(selectedPoints[0], origins[0]);
+    sketch.point(c.x, c.y);
+
+    // Displays the point highlight
+    pointHighlight.style('visibility', 'visible');
+    pointHighlight.position(
+      c.x - bounds[0].west - pointHighlightRadius - .25,
+      c.y - bounds[0].north - pointHighlightRadius
+    );
+  }
+
+  /**
+   * Draws the zoomed Julia plot.
+   */
+  function drawZoomedPlot() {
+
+    let anchorPoint = toScreenCoordinates(selectionCartesianCorner, origins[1]);
+    let selectionSize = selectionCartesianSize * pixelsPerUnit;
+
+    // Calculates origin proportions
+    originProportions = {
+      x: (origins[1].x - anchorPoint.x) / selectionSize,
+      y: (origins[1].y - anchorPoint.y) / selectionSize
+    }
+
+    // Hides the point highlight and the coordinates history
+    pointHighlight.style('visibility', 'hidden');
+    mandelbrotInfo.style.visibility = "hidden";
+
+    // Makes the Mandelbrot container border red
+    plotContainers[0].style('border-color', '#B01A00');
+    plotContainers[0].style('border-width', '2px');
+    plotContainers[0].style('transform: translate(-1px,-1px)');
+
+    // Makes the selected coordinates visible
+    selectedCoordinates[0].style.visibility = "visible";
+
+    // Shows the x axis and arrow if they are in the container
+    if (originProportions.y > 0 && originProportions.y < 1) {
+      mXAxis.style.top = originProportions.y * 100 + "%";
+      mXAxis.style.opacity = 1;
+      mXArrow.style.top = originProportions.y * 100 - 1.5 + "%";
+      mXArrow.style.opacity = 1;
+    } else {
+      mXAxis.style.opacity = 0;
+      mXArrow.style.opacity = 0;
+    }
+
+    // Shows teh y axis and arrow if they are in the container
+    if (originProportions.x > 0 && originProportions.x < 1) {
+      mYAxis.style.left = originProportions.x * 100 + "%";
+      mYArrow.style.opacity = 1;
+      mYArrow.style.left = originProportions.x * 100 - 1.5 + "%";
+      mYAxis.style.opacity = 1;
+    } else {
+      mYAxis.style.opacity = 0;
+      mYArrow.style.opacity = 0;
+    }
+
+    // Draws the zoomed Julia plot on top of the Mandelbrot plot
+    drawJuliaSet(
+      selectedPoints[0], 0, 1,
+      { x: plotSize * originProportions.x, y: plotSize * originProportions.y },
+      selectionCartesianSize / plotSize
+    );
+  }
+
+  /**
+   * Resets the Mandelbrot plot and the corresponding Cartesian plane.
+   */
+  function resetMandelbrotPlot() {
+
+    // Moves the Mandelbrot plot on top of the zoomed plot Julia plot
+    sketch.image(mandelbrotImg, bounds[0].west, bounds[0].north, plotSize, plotSize);
+
+    // Resets the style of the Mandelbrot container
+    plotContainers[0].style('border-color', '#b4b4b4');
+    plotContainers[0].style('border-width', '1px');
+    plotContainers[0].style('transform: translate(0px,0px)')
+
+    // Draws the last selected point
+    drawLastPoint();
+
+    // Makes the Mandelbrot information visible
+    mandelbrotInfo.style.visibility = "visible";
+
+    // Resets the x and y axis and arrows
+    mXAxis.style.top = "50%";
+    mXAxis.style.opacity = 1;
+    mXArrow.style.top = "48.5%";
+    mXArrow.style.opacity = 1;
+    mYAxis.style.left = "50%";
+    mYAxis.style.opacity = 1;
+    mYArrow.style.left = "48.5%";
+    mYArrow.style.opacity = 1;
+  }
+
+  /*_______________________________________
+  | Mandelbrot and Julia set plotter
+  */
+
+  /**
+   * Plots the path of the point use to evaluate the Mandelbrot and Julia sets.
+   * @param {{x: Number, y: Number}} z         Point z in f(z) = z^2 + c.
+   * @param {{x: Number, y: Number}} c         Point c in f(z) = z^2 + c.
+   * @param {Number}                 plotIndex Index of the plot container.
+   */
+  function drawPath(z, c, plotIndex) {
+
+    // Redraws the corresponding image
+    sketch.image(
+      plotIndex == 0 ? mandelbrotImg : juliaImgs[0],
+      bounds[plotIndex].west, bounds[plotIndex].north
+    );
 
     // Set drawing options
-    setPointOptions();
     sketch.noFill();
     sketch.strokeWeight(1);
 
     sketch.beginShape();
 
-    let i = 0, d;
+    // Sets iteration to 0
+    let i = 0, newZ, oldZ, d;
     do {
+
       // Draws the first point in case of Julia set
-      if (i > 0 || plotIndex == 1) {
-        sketch.vertex(
-          origins[plotIndex].x + far((z.x - center.x) * scale),
-          origins[plotIndex].y - far((z.y - center.y) * scale)
-        );
+      if (i == 0 && plotIndex == 1) {
+        newZ = toScreenCoordinates(z, origins[plotIndex]);
+        sketch.vertex(newZ.x, newZ.y);
       }
 
-      // z^2 + c
+      // z^2 + 0
       z = {
         x: z.x * z.x - z.y * z.y + c.x,
         y: 2 * z.x * z.y + c.y
       };
 
+      oldZ = newZ;
+      newZ = toScreenCoordinates(z, origins[plotIndex]);
+      if (isInside(plotIndex, newZ)) {
+        sketch.vertex(newZ.x, newZ.y);
+      } else {
+        /**
+         * It was at this moment that he knew... he f*cked up!
+         * I should have used a completely different method
+         * to draw the whole thing, but hey.
+         * So... this search a point close the container border.
+         */
+        let j = 0, tempZ;
+        do {
+          tempZ = {
+            x: (oldZ.x + newZ.x) / 2,
+            y: (oldZ.y + newZ.y) / 2
+          }
+          if (isInside(plotIndex, tempZ)) {
+            oldZ = tempZ;
+          } else {
+            newZ = tempZ;
+          }
+        } while (++j < 10);
+        sketch.vertex(oldZ.x, oldZ.y);
+      }
+
       // |z^2 + c|^2
       d = z.x * z.x + z.y * z.y;
-    } while (d <= 1e4 && ++i < maxIteration);
+    } while (d <= 4 && ++i < mathUtils.getMaxIteration());
 
     sketch.endShape();
+  }
+
+  /**
+   * Draws the Mandelbrot set plot.
+   */
+  function drawMandelbrotSet() {
+
+    // Cycles through the pixels of the image
+    for (let x = 0; x < plotSize; x++) {
+      for (let y = 0; y < plotSize; y++) {
+
+        // f(z) = z^2 + c with z=0 and c given by the current pixel position
+        const [m, isMandelbrot] = mathUtils.fc(
+          { x: 0, y: 0 },
+          toCartesian({ x: x, y: y }, { x: plotSize / 2, y: plotSize / 2 })
+        );
+
+        const minBrightness = isColorModeActive ? 25 : 2;
+        const maxBrightness = 100 - minBrightness;
+
+        // The color of the pixel is given by the number of iteration
+        // If the point "is Mandelbrot", the color is set to black
+        mandelbrotImg.set(x, y, sketch.color(
+          isColorModeActive ? (m / mathUtils.getMaxIteration()) * 17 : 0, // Hue: red (0) to yellow (17)
+          isColorModeActive ? 100 : 0, // Saturation
+          isMandelbrot ? 0 : minBrightness + (m / mathUtils.getMaxIteration()) * maxBrightness) // Brightness
+        );
+      }
+    }
+
+    // The image is displayed in the correct position
+    mandelbrotImg.updatePixels();
+    sketch.image(mandelbrotImg, bounds[0].west, bounds[0].north);
+  }
+
+  /**
+   * Draws the Julia set plot.
+   * @param {{x: number, y: number}} c            Point c in f(z) = z^2 + c.
+   * @param {number}                 plotIndex    Index of the plot container.
+   * @param {number}                 imgIndex     Index of the Julia images array.
+   * @param {{x: number, y: number}} screenOrigin Origin in screen coordinates
+   * @param {number}                 scaleFactor  Units per pixel (global UPP by default).
+   */
+  function drawJuliaSet(c, plotIndex, imgIndex, screenOrigin, scaleFactor = unitsPerPixel) {
+
+    // Cycles through the pixels of the image
+    for (let x = 0; x < plotSize; x++) {
+      for (let y = 0; y < plotSize; y++) {
+
+        // f(z) = z^2 + c with z given given by the current pixel position
+        // c is corresponds to the selected point
+        const [i, isJulia] = mathUtils.fc(
+          toCartesian({ x: x, y: y }, screenOrigin, scaleFactor),
+          c
+        );
+
+        const minBrightness = isColorModeActive ? 25 : 2;
+        const maxBrightness = 100 - minBrightness;
+
+        // The color of the pixel is given by the number of iterations
+        // If the point is "is Julia", the color is set to black
+        juliaImgs[imgIndex].set(x, y, sketch.color(
+          isColorModeActive ? (i / mathUtils.getMaxIteration()) * 17 : 0, // Hue: red (0) to yellow (17)
+          isColorModeActive ? 100 : 0, // Saturation
+          isJulia ? 0 : minBrightness + (i / mathUtils.getMaxIteration()) * maxBrightness) // Brightness
+        );
+
+        /**
+         * NOTE:
+         * The Julia set is actually the border
+         * between the "is Julia" and the rest.
+         */
+      }
+    }
+
+    // The image is displayed in the correct position
+    juliaImgs[imgIndex].updatePixels();
+    sketch.image(juliaImgs[imgIndex], bounds[plotIndex].west, bounds[plotIndex].north);
   }
 
 }, "canvas");
