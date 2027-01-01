@@ -265,10 +265,11 @@ div.loading-container {
     background-color: var(--shade);
     color: var(--text);
     font-size: 14px;
+    cursor: pointer;
 }
 
-.zoom {
-    cursor: pointer;
+.zoom:hover {
+    color: var(--accent);
 }
 
 .zoom[hidden] {
