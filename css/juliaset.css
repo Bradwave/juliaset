@@ -193,6 +193,34 @@ div.loading-container {
     border-left: 1px var(--line) solid;
 }
 
+/* Numbers on the axes and circle of radius 1 */
+
+.marks {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    fill: none;
+    stroke: var(--line);
+}
+
+.marks .unit-circle {
+    stroke-linecap: round;
+    stroke-width: 1.3;
+    stroke-dasharray: .1 5;
+}
+
+.marks text {
+    fill: var(--line);
+    stroke: var(--background);
+    stroke-width: 3;
+    stroke-linejoin: round;
+    paint-order: stroke;
+    font-size: 11px;
+}
+
 /* Arrows */
 
 .arrow {
@@ -255,29 +283,11 @@ div.loading-container {
 
 /* --  2.3.4 Zoom -- */
 
-.zoom {
+.options-panel .zoom, .plot-container .zoom {
     position: absolute;
     z-index: 99999;
-    right: 0;
-    bottom: 0;
-    padding: 6px 8px;
-    border: none;
-    background-color: var(--shade);
-    color: var(--text);
-    font-size: 14px;
-    cursor: pointer;
-}
-
-.zoom:hover {
-    color: var(--accent);
-}
-
-.zoom[hidden] {
-    display: none;
-}
-
-.zoom sup {
-    font-size: 10px;
+    right: 8px;
+    bottom: 8px;
 }
 
 /* -- 2.4 Loaders -- */
@@ -372,38 +382,92 @@ div.loading-container {
     background-color: var(--accent);
 }
 
-/* Full screen and theme (js/theme.js): a dot with the icon in it */
+/* Dots with a drawing in them, as large as the others */
 
-.options-panel .view-dot {
-    display: inline-grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    background-color: var(--off);
+.dot-button {
+    --drawing: none;
+    position: relative;
     vertical-align: middle;
-    transition: all .1s ease-in-out;
+    width: 12px;
+    height: 12px;
+    margin: 0 5px 0 0;
+    padding: 0 !important;
+    border: none;
+    border-radius: 50%;
+    background-color: var(--off) !important;
+    cursor: pointer;
 }
 
-.options-panel .view-dot[hidden] {
+.dot-button[hidden] {
     display: none;
 }
 
-.view-dot svg {
-    width: 12px;
-    height: 12px;
-    stroke-width: 2.25;
+.dot-button svg {
+    display: none;
 }
 
-:root:fullscreen .view-dot[data-view="full"] {
-    background-color: var(--accent);
-    color: #ffffff;
+.dot-button::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    background-color: var(--text);
+    -webkit-mask: var(--drawing) center / 100% no-repeat;
+    mask: var(--drawing) center / 100% no-repeat;
+}
+
+/* More room for a finger */
+.dot-button::after {
+    content: "";
+    position: absolute;
+    inset: -7px -3px;
+}
+
+.zoom.dot-button::after {
+    inset: -12px;
+}
+
+.dot-button[data-view="full"] {
+    --drawing: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 14 14' fill='none' stroke='%23000' stroke-width='1.1'%3E%3Cpath d='M1.9 10.1L10.1 1.9M6.4 1.9H10.1V5.6M5.6 10.1H1.9V6.4'/%3E%3C/svg%3E");
+}
+
+:root:fullscreen .dot-button[data-view="full"] {
+    background-color: var(--accent) !important;
+}
+
+:root:fullscreen .dot-button[data-view="full"]::before {
+    background-color: #ffffff;
+}
+
+/* Half dark and half light: they change side with the theme */
+.dot-button[data-view="theme"] {
+    box-shadow: inset 0 0 0 1px var(--text);
+    background: linear-gradient(-45deg, var(--background) 50%, var(--text) 50%) !important;
+}
+
+:root[data-theme="light"] .dot-button[data-view="theme"] {
+    background: linear-gradient(-45deg, var(--text) 50%, var(--background) 50%) !important;
+}
+
+.dot-button[data-view="theme"]::before {
+    display: none;
+}
+
+/* The cross goes out of the dot */
+#clear-points {
+    --drawing: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 14 14' fill='none' stroke='%23000' stroke-width='1.1'%3E%3Cpath d='M0 0L12 12M12 0L0 12'/%3E%3C/svg%3E");
+}
+
+.zoom {
+    --drawing: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 14 14' fill='none' stroke='%23000' stroke-width='1.1'%3E%3Cpath d='M3.3 4.2A3.3 3.3 0 1 1 2.8 6.8M3.1 1.6V4.4H5.9'/%3E%3C/svg%3E");
 }
 
 @media (hover: hover) {
-    .options-panel .view-dot:hover {
-        background-color: var(--accent);
-        color: #ffffff;
+    .dot-button:not([data-view="theme"]):hover {
+        background-color: var(--accent) !important;
+    }
+
+    .dot-button:hover::before {
+        background-color: #ffffff;
     }
 }
 
@@ -419,6 +483,7 @@ input.input-box {
     color: var(--text);
     text-align: center;
     font: inherit;
+    line-height: 1.15;
     caret-color: var(--text);
     transition: all .3 ease-in-out;
 }
@@ -449,19 +514,4 @@ span.warning {
     font-weight: bold;
     color: #B01A00;
     content: "⚠";
-}
-
-/* Clear points button */
-
-.options-panel .clear-points {
-    font-size: 18px;
-    line-height: 1;
-    opacity: .6;
-    transition: all .3s ease-in-out;
-}
-
-@media (hover: hover) {
-    .options-panel .clear-points:hover {
-        opacity: 1;
-    }
 }

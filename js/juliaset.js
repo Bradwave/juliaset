@@ -80,8 +80,8 @@ let mainSketch = new p5((sketch) => {
   let pointHighlight;
   const pointHighlightRadius = 7;
 
-  /** Selection rectangle. */
-  let selectionRectangle;
+  /** Selection rectangles, one for each plot. In the Julia set it stays where the selected area is. */
+  let selectionRectangles;
 
   /** Mandelbrot info container */
   let mandelbrotInfo;
@@ -112,8 +112,12 @@ let mainSketch = new p5((sketch) => {
   /** True if user has selected an area, false otherwise. */
   let isAreaSelected = false;
 
-  /** The selected area. */
+  /** The area being selected, and the plot where it is. */
   let selectionView;
+  let selectionPlot = 1;
+
+  /** The selected areas, one inside the other: the first plot shows the last one. */
+  let areas = [];
 
   /** True if the plots can be zoomed and moved without an end, false otherwise. */
   let isZoomActive = false;
@@ -198,7 +202,7 @@ let mainSketch = new p5((sketch) => {
 
     // Hides what is over the plots
     pointHighlight.style('visibility', 'hidden');
-    selectionRectangle.style('visibility', 'hidden');
+    selectionRectangles.forEach(rectangle => rectangle.style('visibility', 'hidden'));
 
     /*_____________________________
     |   After wait time elapsed
@@ -346,8 +350,8 @@ let mainSketch = new p5((sketch) => {
     pointHighlight = sketch.select('#point-highlight');
     pointHighlight.size(pointHighlightRadius * 2, pointHighlightRadius * 2);
 
-    // Selection rectangle
-    selectionRectangle = sketch.select("#selection");
+    // Selection rectangles
+    selectionRectangles = [sketch.select("#area-selection"), sketch.select("#selection")];
 
     // Mandelbrot info container
     mandelbrotInfo = document.getElementById("mandelbrot-info");
@@ -520,6 +524,11 @@ let mainSketch = new p5((sketch) => {
     // Executes when the mouse is pressed in the Julia set container
     if (isInside(1, startPoint)) {
       startSelection();
+    } else if (isInside(0, startPoint) && isAreaSelected && !isZoomActive) {
+      // In the selected area a smaller one can be selected, and so on
+      selectionPlot = 0;
+      isSelectingArea = true;
+      hasDragged = false;
     }
   }
 
@@ -535,9 +544,16 @@ let mainSketch = new p5((sketch) => {
         // Sets selecting to false, selected to true
         isSelectingArea = false;
         isAreaSelected = true;
+        areas = [...(selectionPlot == 0 ? areas : []), selectionView];
 
         // Draws the area in the other plot
         showArea();
+      } else if (selectionPlot == 0) {
+        // A single click in the area goes back to the one before. It does not select a point
+        hasMoved = true;
+        isSelectingArea = false;
+        areas.pop();
+        areas.length > 0 ? showArea() : deselect();
       } else {
         // A single click deselects
         deselect();
@@ -575,24 +591,25 @@ let mainSketch = new p5((sketch) => {
       // Executes only if the selection square is inside the Julia container
       if (
         selectionSize > 3 &&
-        isInside(1, anchorPoint) &&
-        isInside(1, { x: anchorPoint.x + selectionSize, y: anchorPoint.y + selectionSize })
+        isInside(selectionPlot, anchorPoint) &&
+        isInside(selectionPlot, { x: anchorPoint.x + selectionSize, y: anchorPoint.y + selectionSize })
       ) {
         hasDragged = true;
 
         // Converts the selection to Cartesian
         selectionView = {
-          ...toPlane(1, { x: anchorPoint.x + selectionSize / 2, y: anchorPoint.y + selectionSize / 2 }),
-          zoom: plotSize / selectionSize
+          ...toPlane(selectionPlot, { x: anchorPoint.x + selectionSize / 2, y: anchorPoint.y + selectionSize / 2 }),
+          zoom: Math.min(precise.MAX_ZOOM, views[selectionPlot].zoom * plotSize / selectionSize)
         };
 
         // Sets the selection rectangle position and size
-        selectionRectangle.position(
-          anchorPoint.x - bounds[1].west,
-          anchorPoint.y - bounds[1].north
+        const rectangle = selectionRectangles[selectionPlot];
+        rectangle.position(
+          anchorPoint.x - bounds[selectionPlot].west,
+          anchorPoint.y - bounds[selectionPlot].north
         );
-        selectionRectangle.size(selectionSize, selectionSize);
-        selectionRectangle.style('visibility', 'visible');
+        rectangle.size(selectionSize, selectionSize);
+        rectangle.style('visibility', 'visible');
       }
     }
   }
@@ -611,6 +628,7 @@ let mainSketch = new p5((sketch) => {
     if (!isPathModeActive && views[1].zoom === 1 && !hasMoved) {
 
       // Sets selected to false, selecting to true
+      selectionPlot = 1;
       isSelectingArea = true;
       isAreaSelected = false;
       hasDragged = false;
@@ -625,6 +643,7 @@ let mainSketch = new p5((sketch) => {
     // Sets both selecting and selected to false
     isSelectingArea = false;
     isAreaSelected = false;
+    areas = [];
 
     // Shows the Mandelbrot set again, as it was
     views[0] = mandelbrotView;
@@ -633,8 +652,8 @@ let mainSketch = new p5((sketch) => {
     mandelbrotInfo.style.visibility = "visible";
     drawPlot(0);
 
-    // Hides the selection square
-    selectionRectangle.style('visibility', 'hidden');
+    // Hides the selection squares
+    selectionRectangles.forEach(rectangle => rectangle.style('visibility', 'hidden'));
   }
 
   /*_______________________________________
@@ -804,18 +823,12 @@ let mainSketch = new p5((sketch) => {
     // Back to the whole set
     container.querySelector(".zoom").onclick = (e) => {
       e.stopPropagation();
-      setView(i, wholeView());
+      if (i == 0 && isAreaSelected) {
+        deselect();
+      } else {
+        setView(i, wholeView());
+      }
     }
-  }
-
-  /**
-   * Writes a zoom in a few characters.
-   */
-  function zoomToString(zoom) {
-    if (zoom < 10) return "×" + zoom.toFixed(1);
-    if (zoom < 1e5) return "×" + Math.round(zoom);
-    const exponent = Math.floor(Math.log10(zoom));
-    return "×" + (zoom / 10 ** exponent).toFixed(1) + "·10<sup>" + exponent + "</sup>";
   }
 
   /*_______________________________________
@@ -838,7 +851,8 @@ let mainSketch = new p5((sketch) => {
    * Shows the selected area in the first plot.
    */
   function showArea() {
-    views[0] = selectionView;
+    views[0] = { ...areas[areas.length - 1] };
+    selectionRectangles[0].style('visibility', 'hidden');
 
     // Hides the point highlight and the coordinates history, except the last
     mandelbrotInfo.style.visibility = "hidden";
@@ -858,17 +872,16 @@ let mainSketch = new p5((sketch) => {
   function drawPlot(i) {
     placeAxes(i);
 
-    const zoomButton = plotContainers[i].elt.querySelector(".zoom");
-    zoomButton.hidden = views[i].zoom === 1 || (i == 0 && isAreaSelected);
-    zoomButton.innerHTML = zoomToString(views[i].zoom) + " ↺";
+    plotContainers[i].elt.querySelector(".zoom").hidden = views[i].zoom === 1;
 
     // The selected area follows the plot that shows it
     if (i == 0 && isAreaSelected) {
-      const side = plotSize / views[0].zoom;
+      // A very small one is still visible
+      const side = Math.max(4, plotSize / views[0].zoom);
       const center = toScreen(1, views[0]);
-      selectionRectangle.style('visibility', 'visible');
-      selectionRectangle.position(center.x - side / 2 - bounds[1].west, center.y - side / 2 - bounds[1].north);
-      selectionRectangle.size(side, side);
+      selectionRectangles[1].style('visibility', 'visible');
+      selectionRectangles[1].position(center.x - side / 2 - bounds[1].west, center.y - side / 2 - bounds[1].north);
+      selectionRectangles[1].size(side, side);
     }
 
     const c = (i == 1 || isAreaSelected) ? juliaPoint : undefined;
@@ -877,9 +890,10 @@ let mainSketch = new p5((sketch) => {
       return;
     }
 
-    // With the infinite zoom a deeper view needs more iterations
-    const iterations = isZoomActive ? Math.round(maxIteration * (1 + .5 * Math.log2(views[i].zoom))) : maxIteration;
-    renderer.render(i, views[i], c, iterations, isZoomActive);
+    // A deeper view needs more iterations: with the infinite zoom, and from the second area on
+    const isDeep = isZoomActive || (i == 0 && areas.length > 1);
+    const iterations = isDeep ? Math.round(maxIteration * (1 + .5 * Math.log2(views[i].zoom))) : maxIteration;
+    renderer.render(i, views[i], c, iterations, isDeep);
   }
 
   /**
@@ -957,6 +971,60 @@ let mainSketch = new p5((sketch) => {
     place(".right.arrow", "top", down, 1.5);
     place(".y.axis", "left", across, 0);
     place(".up.arrow", "left", across, 1.5);
+    drawMarks(i);
+  }
+
+  /**
+   * Draws the numbers on the axes, and the circle of radius 1.
+   * @param {number} i Index of the plot container.
+   */
+  function drawMarks(i) {
+    const { zoom } = views[i];
+    const center = { x: precise.toNumber(views[i].x), y: precise.toNumber(views[i].y) };
+    const scale = pixelsPerUnit * zoom;
+    const half = plotSize / 2;
+    const zero = { x: half - center.x * scale, y: half + center.y * scale };
+    let marks = "";
+
+    // The part of the circle that is close to the view. With very deep zooms there are not enough digits
+    if (zoom < 1e9) {
+      const middle = Math.atan2(center.y, center.x);
+      const width = Math.min(Math.PI, 6 / zoom);
+      const points = [];
+      for (let k = -60; k <= 60; k++) {
+        const angle = middle + width * k / 60;
+        points.push((half + (Math.cos(angle) - center.x) * scale).toFixed(1) + "," + (half - (Math.sin(angle) - center.y) * scale).toFixed(1));
+      }
+      marks += `<polyline class="unit-circle" points="${points.join(" ")}"/>`;
+    }
+
+    // About four numbers in the view: 1, 2 or 5 and its powers of ten
+    const raw = 1 / zoom;
+    const power = 10 ** Math.floor(Math.log10(raw) + 1e-9);
+    const step = power * [1, 2, 5, 10].find(k => k * power >= raw * .999);
+    const write = (value) => Math.abs(value) < 1e-3 ? value.toExponential(0) : String(+value.toPrecision(3));
+    const isIn = (value) => value > 0 && value < plotSize;
+    const edge = plotSize * .05;
+
+    for (const axis of ["x", "y"]) {
+      // The axis is not in the view
+      if (!isIn(axis == "x" ? zero.y : zero.x)) continue;
+      const first = Math.ceil((center[axis] - 2 / zoom) / step);
+      for (let n = first; n * step <= center[axis] + 2 / zoom; n++) {
+        const value = n * step;
+        const at = axis == "x" ? zero.x + value * scale : zero.y - value * scale;
+        if (n == 0 || at < edge || at > plotSize - edge) continue;
+        if (axis == "x") {
+          const below = zero.y < plotSize - 24;
+          marks += `<path d="M${at} ${zero.y - 3}v6"/><text text-anchor="middle" x="${at}" y="${zero.y + (below ? 16 : -8)}">${write(value)}</text>`;
+        } else {
+          const right = zero.x < plotSize - 60;
+          const number = Math.abs(value) === 1 ? (value < 0 ? "-i" : "i") : write(value) + "i";
+          marks += `<path d="M${zero.x - 3} ${at}h6"/><text text-anchor="${right ? "start" : "end"}" x="${zero.x + (right ? 8 : -8)}" y="${at + 4}">${number}</text>`;
+        }
+      }
+    }
+    plotContainers[i].elt.querySelector(".marks").innerHTML = marks;
   }
 
   /**

@@ -32,6 +32,7 @@
                 <span id="y-axis" class="y axis"></span>
                 <span id="x-arrow" class="right arrow"></span>
                 <span id="y-arrow" class="up arrow"></span>
+                <svg class="marks"></svg>
             </div>
 
             <span id="mandelbrot-coordinates" class="coordinates"></span>
@@ -46,9 +47,11 @@
                 </div>
             </div>
 
+            <div id="area-selection" class="selection-rectangle"></div>
+
             <div id="mandelbrot-loader" class="plot loader">Loading...</div>
 
-            <button type="button" class="zoom" title="Back to the whole set" hidden></button>
+            <button type="button" class="zoom dot-button" title="Back to the whole set" aria-label="Back to the whole set" hidden></button>
         </div>
 
         <div id="julia" class="plot-container">
@@ -57,27 +60,28 @@
                 <span class="y axis"></span>
                 <span class="right arrow"></span>
                 <span class="up arrow"></span>
+                <svg class="marks"></svg>
             </div>
             <span id="julia-coordinates" class="coordinates"></span>
             <div id="julia-loader" class="plot loader">Loading...</div>
 
             <div id="selection" class="selection-rectangle"></div>
-            <button type="button" class="zoom" title="Back to the whole set" hidden></button>
+            <button type="button" class="zoom dot-button" title="Back to the whole set" aria-label="Back to the whole set" hidden></button>
         </div>
 
         <div id="options" class="options-panel">
             <button type="button" id="toggle-axes" class="option" aria-pressed="true"><span class="toggle-dot"></span> axes</button>
             <button type="button" id="toggle-coordinates" class="option" aria-pressed="true"><span class="toggle-dot"></span> coordinates</button>
             <span class="separator">|</span>
-            <button data-view="full" class="view-dot"></button>
-            <button data-view="theme" class="view-dot"></button>
+            <button data-view="full" class="dot-button"></button>
+            <button data-view="theme" class="dot-button"></button>
             <br>
             <button type="button" id="toggle-path" class="option" aria-pressed="false"
                 title="Press a point to see where it goes at every iteration"><span class="toggle-dot"></span> path mode</button>
             <span class="separator">|</span>
             <label>iter: <input id="max-iteration-box" class="input-box" type="text" inputmode="numeric" maxlength="4" value="80"></label>
             <span class="separator">|</span>
-            <button type="button" id="clear-points" class="clear-points" title="Clear the old points" aria-label="Clear the old points">⦻</button>
+            <button type="button" id="clear-points" class="dot-button" title="Clear the old points" aria-label="Clear the old points"></button>
             <span id="iteration-warning" class="warning" title="It could take a while">⚠</span>
             <br>
             <button type="button" id="toggle-color" class="option" aria-pressed="false"><span class="toggle-dot"></span> color</button>
