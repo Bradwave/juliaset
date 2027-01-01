@@ -31,12 +31,31 @@
     1. Global
 =============================== */
 
-/* -- Variables -- */
-
 /* -- Fonts -- */
 
 @import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;600&display=swap');
 /* Robot Mono from Google Font */
+
+/* -- Variables -- */
+
+:root {
+    --background: #000000;
+    --text: #aaaaaa;
+    --line: #b4b4b4;
+    --off: #ffffff2f;
+    --shade: #000000a8;
+    --accent: #B01A00;
+    color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+    --background: #ffffff;
+    --text: #555555;
+    --line: #777777;
+    --off: #0000002f;
+    --shade: #ffffffc8;
+    color-scheme: light;
+}
 
 /* -- Selection -- */
 
@@ -52,12 +71,12 @@
 /* Selection */
 
 ::-moz-selection {
-    color: #aaaaaa;
+    color: #ffffff;
     background: #B01A00;
 }
 
 ::selection {
-    color: #aaaaaa;
+    color: #ffffff;
     background: #B01A00;
 }
 
@@ -74,7 +93,7 @@ body {
     padding: 0;
     margin: 0;
     overflow: hidden;
-    background-color: #000000;
+    background-color: var(--background);
 }
 
 #canvas {
@@ -109,9 +128,11 @@ div.loading-container {
 /* -- 2.3 Plot containers -- */
 
 .plot-container {
+    /* A finger draws the selection, the page stays where it is */
+    touch-action: none;
     padding: 0;
     margin: 0;
-    border: 1px solid #b4b4b4;
+    border: 1px solid var(--line);
     cursor: crosshair;
 }
 
@@ -136,8 +157,8 @@ div.loading-container {
     bottom: 2pt;
     margin: 0;
     padding: 0;
-    color: #b4b4b4;
-    background-color: #000000a8;
+    color: var(--line);
+    background-color: var(--shade);
     font-size: 14px;
 }
 
@@ -161,7 +182,7 @@ div.loading-container {
     top: 50%;
     width: 100%;
     height: 0px;
-    border-top: 1px #b4b4b4 solid;
+    border-top: 1px var(--line) solid;
 }
 
 .axis.y {
@@ -169,7 +190,7 @@ div.loading-container {
     top: 0%;
     width: 0px;
     height: 100%;
-    border-left: 1px #b4b4b4 solid;
+    border-left: 1px var(--line) solid;
 }
 
 /* Arrows */
@@ -177,7 +198,7 @@ div.loading-container {
 .arrow {
     position: absolute;
     display: inline-block;
-    border: solid #b4b4b4;
+    border: solid var(--line);
     border-width: 0 1px 1px 0;
     padding: 1.5%;
 }
@@ -232,10 +253,30 @@ div.loading-container {
     visibility: hidden;
 }
 
-.close-container {
+/* --  2.3.4 Zoom -- */
+
+.zoom {
     position: absolute;
-    top: -2px;
-    right: -16px;
+    z-index: 99999;
+    right: 0;
+    bottom: 0;
+    padding: 6px 8px;
+    border: none;
+    background-color: var(--shade);
+    color: var(--text);
+    font-size: 14px;
+}
+
+.zoom {
+    cursor: pointer;
+}
+
+.zoom[hidden] {
+    display: none;
+}
+
+.zoom sup {
+    font-size: 10px;
 }
 
 /* -- 2.4 Loaders -- */
@@ -249,9 +290,9 @@ div.loading-container {
 .loader {
     margin: 4px;
     text-indent: -9999em;
-    border-top: 1.75em solid #ffffff2f;
-    border-right: 1.75em solid #ffffff2f;
-    border-bottom: 1.75em solid #ffffff2f;
+    border-top: 1.75em solid var(--off);
+    border-right: 1.75em solid var(--off);
+    border-bottom: 1.75em solid var(--off);
     transform: translateZ(0);
     animation: load 1.1s infinite linear;
     animation-play-state: paused;
@@ -274,7 +315,7 @@ div.loading-container {
     top: 4px;
     right: 4px;
     font-size: 2px;
-    border-left: 1.75em solid #ffffff;
+    border-left: 1.75em solid var(--line);
 }
 
 /* General loader */
@@ -293,29 +334,76 @@ div.loading-container {
 .options-panel {
     margin: 0;
     padding: 0;
-    color: #aaaaaa;
+    color: var(--text);
     font-size: 14px;
-    overflow-x: hidden;
-    display: inline-block;
+    line-height: 1.6;
     user-select: none;
 }
 
-.options-text {
-    vertical-align: middle;
+/* Dot and word are pressed together */
+
+.options-panel button {
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font-size: inherit;
+    line-height: inherit;
+    cursor: pointer;
 }
 
-/* Toggle button */
+.option {
+    margin-right: 4px;
+}
 
 .toggle-dot {
     position: relative;
     top: 2px;
+    display: inline-block;
     width: 12px;
     height: 12px;
     border-radius: 50%;
-    background-color: #B01A00;
-    display: inline-block;
+    background-color: var(--off);
     transition: all .1s ease-in-out;
-    cursor: pointer;
+}
+
+.option[aria-pressed="true"] .toggle-dot {
+    background-color: var(--accent);
+}
+
+/* Full screen and theme (js/theme.js): a dot with the icon in it */
+
+.options-panel .view-dot {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background-color: var(--off);
+    vertical-align: middle;
+    transition: all .1s ease-in-out;
+}
+
+.options-panel .view-dot[hidden] {
+    display: none;
+}
+
+.view-dot svg {
+    width: 12px;
+    height: 12px;
+    stroke-width: 2.25;
+}
+
+:root:fullscreen .view-dot[data-view="full"] {
+    background-color: var(--accent);
+    color: #ffffff;
+}
+
+@media (hover: hover) {
+    .options-panel .view-dot:hover {
+        background-color: var(--accent);
+        color: #ffffff;
+    }
 }
 
 /* Input box */
@@ -326,11 +414,11 @@ input.input-box {
     background-color: #00000000;
     outline: none;
     border-width: 0;
-    border-bottom: #aaaaaa solid 2px;
-    color: #6e6e6e;
+    border-bottom: var(--text) solid 2px;
+    color: var(--text);
     text-align: center;
     font: inherit;
-    caret-color: #aaaaaa;
+    caret-color: var(--text);
     transition: all .3 ease-in-out;
 }
 
@@ -364,14 +452,15 @@ span.warning {
 
 /* Clear points button */
 
-span.clear-points {
+.options-panel .clear-points {
     font-size: 18px;
-    color: #b4b4b486;
-    content: "⦻";
-    transition: all .3 ease-in-out;
+    line-height: 1;
+    opacity: .6;
+    transition: all .3s ease-in-out;
 }
 
-span.clear-points:hover {
-    cursor: pointer;
-    color: #b4b4b4;
+@media (hover: hover) {
+    .options-panel .clear-points:hover {
+        opacity: 1;
+    }
 }
