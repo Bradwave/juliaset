@@ -1,278 +1,475 @@
 /**
- * Pictures of the two sets. A new picture starts from the old one, moved and enlarged,
- * and gets sharper in a few passes while the workers count the iterations.
+ * Renders the Mandelbrot and Julia set plots using a pool of Web Workers.
+ * New views transform the previous frame immediately and refine in progressive passes.
  *
  * @namespace renderer
  */
-const renderer = new function () {
+let renderer = new function () {
 
-    /** Size in pixels of the squares, pass after pass. */
+    /** Pixel block sizes across progressive passes. */
     const PASSES = [8, 2, 1];
 
-    /** Number of rows in the job of a worker. */
+    /** Number of rows per worker chunk. */
     const ROWS = 32;
 
-    /** Milliseconds before the loader appears. */
+    /** Delay (ms) before showing the loading indicator. */
     const PATIENCE = 250;
+
+    /** Zoom threshold below which standard float64 arithmetic is exact and faster. */
+    const FLOAT64_ZOOM_LIMIT = 1e12;
+
+    /** Sentinel value returned by workers for pixels already computed in an earlier pass. */
+    const SKIP_PIXEL = -2;
 
     const workers = [];
     const pictures = [];
     const queue = [];
+
     let lastJob = 0;
+    let lastRefId = 0;
     let colors;
 
-    /** True if color mode is active, false otherwise. */
+    /** True when color mode is active, false for grayscale. */
     let isColored = false;
 
-    /** Called with the index of the plot when its picture changes. */
-    this.onchange = () => { };
+    /** Called with the plot index whenever its canvas updates. */
+    this.onchange = function () { };
 
-    /** Called with the index of the plot when it is slow, and when it is done. */
-    this.onwait = () => { };
+    /** Called with (plot, isWaiting) when rendering is slow or completes. */
+    this.onwait = function () { };
 
     /**
-     * Prepares the picture of a plot.
+     * Initializes or resizes the backing canvas and buffers for a plot.
      * @param {number} plot Index of the plot.
-     * @param {number} size Size of the plot.
+     * @param {number} size Logical CSS size of the plot.
      */
-    this.resize = (plot, size) => {
-        const pixels = Math.round(size * Math.min(window.devicePixelRatio || 1, 2));
-        const canvas = document.createElement("canvas");
+    this.resize = function (plot, size) {
+        let pixels = Math.round(size * Math.min(window.devicePixelRatio || 1, 2));
+        let canvas = document.createElement("canvas");
         canvas.width = canvas.height = pixels;
-        clearTimeout(pictures[plot]?.timer);
-        pictures[plot] = { canvas, ctx: canvas.getContext("2d"), size: pixels, view: null, counts: new Int32Array(pixels * pixels) };
-    }
+        let ctx = canvas.getContext("2d");
+
+        let scratch = document.createElement("canvas");
+        scratch.width = scratch.height = pixels;
+        let scratchCtx = scratch.getContext("2d");
+
+        let image = ctx.createImageData(pixels, pixels);
+        let pixelBuffer = new Uint32Array(image.data.buffer);
+
+        if (pictures[plot]) clearTimeout(pictures[plot].timer);
+        pictures[plot] = {
+            canvas: canvas,
+            ctx: ctx,
+            scratch: scratch,
+            scratchCtx: scratchCtx,
+            image: image,
+            pixels: pixelBuffer,
+            size: pixels,
+            view: null,
+            counts: new Int32Array(pixels * pixels)
+        };
+    };
 
     /**
-     * Starts a new picture.
-     * @param {number} plot          Index of the plot.
-     * @param {Object} view          Center (precise) and zoom.
-     * @param {Object} c             Point c of a Julia set (precise), nothing for the Mandelbrot set.
-     * @param {number} maxIteration  Maximum number of iterations.
-     * @param {boolean} isDeep       True for the infinite zoom: a picture that gets sharper, with colors made for the view.
+     * Starts rendering a new view of a plot.
+     * @param {number}  plot         Index of the plot.
+     * @param {Object}  view         Center ({ x: bigint, y: bigint }) and zoom.
+     * @param {Object}  c            Julia parameter c ({ x: bigint, y: bigint }) or null for Mandelbrot.
+     * @param {number}  maxIteration Maximum iteration count.
+     * @param {boolean} isDeep       True for progressive infinite-zoom rendering.
      */
-    this.render = (plot, view, c, maxIteration, isDeep) => {
-        const picture = pictures[plot];
-        const isSame = picture.view && picture.c === c;
+    this.render = function (plot, view, c, maxIteration, isDeep) {
+        let picture = pictures[plot];
+        let isSame = picture.view && picture.c === c;
 
-        // The old picture, where it is now
+        // Reproject the previous frame immediately for smooth panning and zooming
         if (isSame) {
-            const old = document.createElement("canvas");
-            old.width = old.height = picture.size;
-            old.getContext("2d").drawImage(picture.canvas, 0, 0);
-            const ratio = view.zoom / picture.view.zoom;
-            const unit = picture.size * view.zoom / 4;
-            const side = picture.size * ratio;
+            picture.scratchCtx.clearRect(0, 0, picture.size, picture.size);
+            picture.scratchCtx.drawImage(picture.canvas, 0, 0);
+            let ratio = view.zoom / picture.view.zoom;
+            let unit = picture.size * view.zoom / 4;
+            let side = picture.size * ratio;
             picture.ctx.clearRect(0, 0, picture.size, picture.size);
-            picture.ctx.drawImage(old,
+            picture.ctx.drawImage(
+                picture.scratch,
                 (picture.size - side) / 2 + precise.toNumber(picture.view.x - view.x) * unit,
                 (picture.size - side) / 2 - precise.toNumber(picture.view.y - view.y) * unit,
-                side, side);
+                side,
+                side
+            );
         }
 
-        picture.view = { ...view };
+        picture.view = { x: view.x, y: view.y, zoom: view.zoom };
         picture.c = c;
         picture.job = ++lastJob;
         picture.max = maxIteration;
         picture.isDone = false;
+        picture.isDeep = isDeep && view.zoom > 1;
+        picture.symmetry = getSymmetryMode(picture);
 
-        // The precise orbit is good for all the points around it: a new one only when needed
-        const side = 4 / view.zoom;
-        const { reference } = picture;
-        const isNear = reference && reference.c === c && reference.max >= maxIteration &&
-            Math.abs(precise.toNumber(view.x - reference.x)) < 50 * side &&
-            Math.abs(precise.toNumber(view.y - reference.y)) < 50 * side;
+        forget(plot);
+        clearTimeout(picture.timer);
+        picture.timer = setTimeout(function () {
+            renderer.onwait(plot, true);
+        }, PATIENCE);
 
-        if (!isNear) {
-            // Some more iterations, for the next steps of the zoom
-            const steps = Math.ceil(maxIteration * 1.3);
-            const zero = { x: 0n, y: 0n };
-            picture.reference = {
-                x: view.x, y: view.y, c, max: steps,
-                first: c && precise.orbit(view, c, steps),
-                zero: precise.orbit(zero, c || view, steps)
+        ensureWorkers();
+
+        if (view.zoom < FLOAT64_ZOOM_LIMIT) {
+            enqueueChunks(plot, picture, true);
+        } else {
+            let side = 4 / view.zoom;
+            let reference = picture.reference;
+            let isNear = reference && reference.c === c && reference.max >= maxIteration &&
+                Math.abs(precise.toNumber(view.x - reference.x)) < 50 * side &&
+                Math.abs(precise.toNumber(view.y - reference.y)) < 50 * side;
+
+            if (isNear) {
+                enqueueChunks(plot, picture, false);
+            } else {
+                // Compute the high-precision reference orbit off the main thread
+                let steps = Math.ceil(maxIteration * 1.3);
+                let workBits = precise.bitsForZoom(view.zoom);
+                queue.unshift({
+                    type: "orbit",
+                    job: picture.job,
+                    plot: plot,
+                    view: { x: view.x, y: view.y },
+                    c: c ? { x: c.x, y: c.y } : null,
+                    steps: steps,
+                    workBits: workBits
+                });
+                giveJobs();
+            }
+        }
+
+        this.onchange(plot);
+    };
+
+    /**
+     * Returns the rendered canvas of a plot.
+     * @param {number} plot Index of the plot.
+     * @returns {HTMLCanvasElement}
+     */
+    this.getPicture = function (plot) {
+        return pictures[plot].canvas;
+    };
+
+    /**
+     * Updates the color palette (theme or color mode) and repaints completed plots instantly.
+     * @param {boolean} newIsColored True if color mode is active.
+     */
+    this.setColors = function (newIsColored) {
+        isColored = newIsColored;
+        colors = createColors();
+        pictures.forEach(function (picture, plot) {
+            if (!picture.view) return;
+            if (picture.isDone) {
+                paintRows(picture, 0, picture.size);
+                renderer.onchange(plot);
+            } else {
+                renderer.render(plot, picture.view, picture.c, picture.max, picture.isDeep);
+            }
+        });
+    };
+
+    /**
+     * Determines whether the current view can exploit 2x symmetry (non-progressive full views).
+     * Returns "horizontal" for centered Mandelbrot, "rotational" for centered Julia, or null.
+     */
+    function getSymmetryMode(picture) {
+        if (picture.isDeep) return null;
+        if (!picture.c && picture.view.y === 0n) return "horizontal";
+        if (picture.c && picture.view.x === 0n && picture.view.y === 0n) return "rotational";
+        return null;
+    }
+
+    /**
+     * Broadcasts a reference orbit once to all workers so chunks do not clone it repeatedly.
+     */
+    function broadcastReference(reference) {
+        let message = {
+            type: "ref",
+            refId: reference.id,
+            first: reference.first,
+            zero: reference.zero
+        };
+        for (let i = 0; i < workers.length; i++) {
+            workers[i].postMessage(message);
+        }
+    }
+
+    /**
+     * Enqueues all row chunks for a plot's render passes.
+     */
+    function enqueueChunks(plot, picture, useFloat64) {
+        let size = picture.size;
+        let side = 4 / picture.view.zoom;
+        let rowLimit = picture.symmetry ? Math.floor(size / 2) + 1 : size;
+
+        let common = {
+            type: "chunk",
+            id: picture.job,
+            plot: plot,
+            size: size,
+            scale: side / size,
+            max: picture.max,
+            isJulia: Boolean(picture.c),
+            useFloat64: useFloat64
+        };
+
+        if (useFloat64) {
+            common.center = {
+                x: precise.toNumber(picture.view.x),
+                y: precise.toNumber(picture.view.y)
+            };
+            common.cFloat = picture.c
+                ? { x: precise.toNumber(picture.c.x), y: precise.toNumber(picture.c.y) }
+                : null;
+        } else {
+            let reference = picture.reference;
+            common.refId = reference.id;
+            common.offset = {
+                x: precise.toNumber(picture.view.x - reference.x),
+                y: precise.toNumber(picture.view.y - reference.y)
             };
         }
 
-        const { x, y, first, zero } = picture.reference;
-        const common = {
-            id: picture.job, plot, size: picture.size, scale: side / picture.size, max: maxIteration,
-            offset: { x: precise.toNumber(view.x - x), y: precise.toNumber(view.y - y) },
-            isJulia: !!c, first, zero
-        };
-
-        // The jobs of the picture before are useless now
-        forget(plot);
         picture.missing = 0;
-        picture.isDeep = isDeep && view.zoom > 1;
-        (picture.isDeep ? PASSES : [1]).forEach(step => {
-            for (let from = 0; from < picture.size; from += ROWS * step) {
-                queue.push({ ...common, step, from, to: Math.min(from + ROWS * step, picture.size) });
+        let passes = picture.isDeep ? PASSES : [1];
+        for (let p = 0; p < passes.length; p++) {
+            let step = passes[p];
+            let prevStep = p > 0 ? passes[p - 1] : 0;
+            for (let from = 0; from < rowLimit; from += ROWS * step) {
+                queue.push(Object.assign({}, common, {
+                    step: step,
+                    prevStep: prevStep,
+                    from: from,
+                    to: Math.min(from + ROWS * step, rowLimit)
+                }));
                 picture.missing++;
             }
+        }
+
+        // Prioritize orbit jobs first, then coarser passes across both plots
+        queue.sort(function (a, b) {
+            let aPriority = a.type === "orbit" ? 1000 : a.step;
+            let bPriority = b.type === "orbit" ? 1000 : b.step;
+            return bPriority - aPriority;
         });
-        // Large squares first, for both plots
-        queue.sort((a, b) => b.step - a.step);
 
-        clearTimeout(picture.timer);
-        picture.timer = setTimeout(() => this.onwait(plot, true), PATIENCE);
-
-        startWorkers();
-        this.onchange(plot);
+        giveJobs();
     }
 
-    /**
-     * Returns the picture of a plot.
-     * @param {number} plot Index of the plot.
-     */
-    this.getPicture = (plot) => pictures[plot].canvas;
-
-    /**
-     * Changes the colors: of the theme, or of the color mode.
-     * @param {boolean} newIsColored True if color mode is active, false otherwise.
-     */
-    this.setColors = (newIsColored) => {
-        isColored = newIsColored;
-        colors = createColors();
-        pictures.forEach((picture, plot) => {
-            if (!picture.view) return;
-            if (picture.isDone) {
-                paintRows(picture, 1, 0, picture.size);
-                this.onchange(plot);
-            } else {
-                this.render(plot, picture.view, picture.c, picture.max, picture.isDeep);
-            }
-        });
-    }
-
-    /** Takes the jobs of a plot away from the queue. */
-    const forget = (plot) => {
+    /** Removes queued jobs belonging to a specific plot. */
+    function forget(plot) {
         for (let i = queue.length - 1; i >= 0; i--) {
             if (queue[i].plot === plot) queue.splice(i, 1);
         }
     }
 
-    const startWorkers = () => {
-        // One processor is for the page
-        const most = Math.min(6, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
-        while (workers.length < most) {
-            const worker = new Worker("js/worker.js");
-            worker.onmessage = ({ data }) => {
+    /** Spawns the worker pool up to hardware concurrency (leaving one core for the UI). */
+    function ensureWorkers() {
+        let maxWorkers = Math.min(6, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
+        while (workers.length < maxWorkers) {
+            let worker = new Worker("js/worker.js");
+            worker.isBusy = false;
+            worker.onmessage = function (event) {
                 worker.isBusy = false;
                 giveJobs();
-                receive(data);
+                receive(event.data);
             };
             workers.push(worker);
         }
-        giveJobs();
     }
 
-    const giveJobs = () => {
-        workers.forEach(worker => {
+    /** Dispatches queued jobs to idle workers. */
+    function giveJobs() {
+        for (let i = 0; i < workers.length; i++) {
+            let worker = workers[i];
             if (!worker.isBusy && queue.length > 0) {
                 worker.isBusy = true;
                 worker.postMessage(queue.shift());
             }
-        });
+        }
     }
 
-    const receive = ({ job, plot, step, from, to, counts }) => {
-        const picture = pictures[plot];
+    /** Handles a completed orbit or row-chunk message from a worker. */
+    function receive(data) {
+        let picture = pictures[data.plot];
+        if (!picture || picture.job !== data.job) return;
 
-        // It was for another view
-        if (picture.job !== job) return;
+        if (data.type === "orbit") {
+            let reference = {
+                id: ++lastRefId,
+                x: picture.view.x,
+                y: picture.view.y,
+                c: picture.c,
+                max: data.steps,
+                first: data.first,
+                zero: data.zero
+            };
+            picture.reference = reference;
+            broadcastReference(reference);
+            enqueueChunks(data.plot, picture, false);
+            return;
+        }
 
-        // Fills the squares
-        const { size } = picture;
+        let size = picture.size;
+        let step = data.step;
+        let from = data.from;
+        let to = data.to;
+        let counts = data.counts;
         let n = 0;
+
         for (let row = from; row < to; row += step) {
-            const start = row * size;
+            let start = row * size;
             for (let column = 0; column < size; column += step) {
-                picture.counts.fill(counts[n++], start + column, start + Math.min(column + step, size));
+                let value = counts[n++];
+                if (value === SKIP_PIXEL) continue;
+                if (step === 1) {
+                    picture.counts[start + column] = value;
+                } else {
+                    picture.counts.fill(value, start + column, start + Math.min(column + step, size));
+                }
             }
-            for (let copy = 1; copy < step && row + copy < size; copy++) {
-                picture.counts.copyWithin(start + copy * size, start, start + size);
+            if (step > 1) {
+                for (let copy = 1; copy < step && row + copy < size; copy++) {
+                    picture.counts.copyWithin(start + copy * size, start, start + size);
+                }
             }
         }
+
+        // Mirror computed top-half rows onto the bottom half when 2x symmetry is active
+        if (picture.symmetry) {
+            mirrorRows(picture, from, to);
+        }
+
         picture.missing--;
 
-        // The first pass tells which numbers of iterations there are in this view
         if (!picture.isDeep) {
-            // The picture appears all at once, like it always did
             if (picture.missing === 0) {
                 picture.low = 0;
                 picture.high = picture.max;
-                paintRows(picture, 1, 0, size);
+                paintRows(picture, 0, size);
             }
         } else if (step === PASSES[0]) {
-            picture.coarse = (picture.coarse && picture.coarse.job === job) ? picture.coarse : { job, values: [], rows: 0 };
-            for (const count of counts) if (count >= 0) picture.coarse.values.push(count);
+            if (!picture.coarse || picture.coarse.job !== data.job) {
+                picture.coarse = { job: data.job, values: [], rows: 0 };
+            }
+            for (let i = 0; i < counts.length; i++) {
+                if (counts[i] >= 0) picture.coarse.values.push(counts[i]);
+            }
             picture.coarse.rows += to - from;
             if (picture.coarse.rows < size) return;
             setContrast(picture);
-            paintRows(picture, 1, 0, size);
-        } else if (picture.coarse?.job === job && picture.coarse.rows >= size) {
-            paintRows(picture, step, from, to);
+            paintRows(picture, 0, size);
+        } else if (picture.coarse && picture.coarse.job === data.job && picture.coarse.rows >= size) {
+            paintRows(picture, from, to);
         }
 
         if (picture.missing === 0) {
             picture.isDone = true;
             clearTimeout(picture.timer);
-            this.onwait(plot, false);
+            renderer.onwait(data.plot, false);
         }
-        this.onchange(plot);
+        renderer.onchange(data.plot);
     }
 
-    /**
-     * Seen as a whole, a set goes from 0 to the maximum. In a deep view all the points
-     * escape after many iterations: the colors are only for the numbers that are there.
-     */
-    const setContrast = (picture) => {
-        const values = picture.coarse.values.sort((a, b) => a - b);
-        const depth = Math.min(1, Math.log2(picture.view.zoom) / 6);
-        const at = (part) => values[Math.floor(part * (values.length - 1))] ?? 0;
-        picture.low = depth * at(0);
-        picture.high = Math.max(picture.low + 8, picture.max + depth * (at(.97) - picture.max));
-    }
+    /** Mirrors rows [from, to) into the symmetric lower half of picture.counts. */
+    function mirrorRows(picture, from, to) {
+        let size = picture.size;
+        let counts = picture.counts;
+        let isRotational = picture.symmetry === "rotational";
 
-    const paintRows = (picture, step, from, to) => {
-        const { size, counts, low, high } = picture;
-        const rows = to - from;
-        const image = picture.ctx.createImageData(size, rows);
-        const pixels = new Uint32Array(image.data.buffer);
-        const factor = 255 / (high - low);
-        for (let i = 0, j = from * size; i < pixels.length; i++, j++) {
-            const count = counts[j];
-            pixels[i] = count < 0 ? colors[256] : colors[Math.max(0, Math.min(255, Math.round((count - low) * factor)))];
-        }
-        picture.ctx.putImageData(image, 0, from);
-    }
+        for (let row = from; row < to; row++) {
+            let mirrorRow = size - row;
+            if (mirrorRow <= row || mirrorRow >= size) continue;
+            let srcStart = row * size;
+            let dstStart = mirrorRow * size;
 
-    /**
-     * Colors from the points that escape at once to those that take longer, and the color of the set as last.
-     */
-    const createColors = () => {
-        const isLight = document.documentElement.dataset.theme === "light";
-        const list = new Uint32Array(257);
-        const color = (r, g, b) => (255 << 24 | Math.round(b * 255) << 16 | Math.round(g * 255) << 8 | Math.round(r * 255)) >>> 0;
-
-        for (let i = 0; i < 256; i++) {
-            const ratio = i / 255;
-            if (isColored) {
-                // Dark: from red to yellow. Light: from pale yellow to red
-                const yellow = isLight ? 1 - ratio : ratio;
-                const saturation = isLight ? .25 + ratio * .75 : 1;
-                const brightness = isLight ? 1 - ratio * .2 : .25 + ratio * .75;
-                list[i] = color(brightness, brightness * (1 - saturation * (1 - yellow)), brightness * (1 - saturation));
+            if (isRotational) {
+                counts[dstStart] = counts[srcStart];
+                for (let col = 1; col < size; col++) {
+                    counts[dstStart + (size - col)] = counts[srcStart + col];
+                }
             } else {
-                const brightness = .02 + ratio * .98;
-                const grey = isLight ? 1 - brightness : brightness;
-                list[i] = color(grey, grey, grey);
+                counts.copyWithin(dstStart, srcStart, srcStart + size);
             }
         }
-        list[256] = isLight ? color(1, 1, 1) : color(0, 0, 0);
+    }
+
+    /**
+     * Computes adaptive contrast bounds [low, high] from the coarse pass for deep views.
+     */
+    function setContrast(picture) {
+        let values = picture.coarse.values.sort(function (a, b) { return a - b; });
+        let depth = Math.min(1, Math.log2(picture.view.zoom) / 6);
+        let at = function (part) {
+            let index = Math.floor(part * (values.length - 1));
+            return values.length > 0 ? values[index] : 0;
+        };
+        picture.low = depth * at(0);
+        picture.high = Math.max(picture.low + 8, picture.max + depth * (at(0.97) - picture.max));
+    }
+
+    /**
+     * Maps iteration counts in rows [from, to) to RGBA pixels using the cached ImageData buffer.
+     */
+    function paintRows(picture, from, to) {
+        let size = picture.size;
+        let counts = picture.counts;
+        let pixels = picture.pixels;
+        let low = picture.low;
+        let factor = 255 / (picture.high - low);
+        let setColor = colors[256];
+        let start = from * size;
+        let end = to * size;
+
+        for (let i = start; i < end; i++) {
+            let count = counts[i];
+            if (count < 0) {
+                pixels[i] = setColor;
+            } else {
+                let index = Math.round((count - low) * factor);
+                if (index < 0) index = 0;
+                else if (index > 255) index = 255;
+                pixels[i] = colors[index];
+            }
+        }
+        picture.ctx.putImageData(picture.image, 0, 0, 0, from, size, to - from);
+    }
+
+    /**
+     * Builds the 257-entry ABGR lookup table (256 escape shades + interior color).
+     */
+    function createColors() {
+        let isLight = document.documentElement.dataset.theme === "light";
+        let list = new Uint32Array(257);
+        let packColor = function (r, g, b) {
+            return (255 << 24 | Math.round(b * 255) << 16 | Math.round(g * 255) << 8 | Math.round(r * 255)) >>> 0;
+        };
+
+        for (let i = 0; i < 256; i++) {
+            let ratio = i / 255;
+            if (isColored) {
+                let yellow = isLight ? 1 - ratio : ratio;
+                let saturation = isLight ? 0.25 + ratio * 0.75 : 1;
+                let brightness = isLight ? 1 - ratio * 0.2 : 0.25 + ratio * 0.75;
+                list[i] = packColor(
+                    brightness,
+                    brightness * (1 - saturation * (1 - yellow)),
+                    brightness * (1 - saturation)
+                );
+            } else {
+                let brightness = 0.02 + ratio * 0.98;
+                let grey = isLight ? 1 - brightness : brightness;
+                list[i] = packColor(grey, grey, grey);
+            }
+        }
+        list[256] = isLight ? packColor(1, 1, 1) : packColor(0, 0, 0);
         return list;
     }
 
     colors = createColors();
-}
+};
